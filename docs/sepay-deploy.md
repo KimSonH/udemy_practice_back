@@ -15,7 +15,7 @@ Front gọi API mới, nên front lên trước backend thì tab QR báo lỗi t
 
 ## Bước 0. Cấu hình trên my.sepay.vn (làm một lần)
 
-1. **Tài khoản ngân hàng:** liên kết tài khoản nhận tiền (MSB 04301010800418) với SePay, nếu chưa.
+1. **Tài khoản ngân hàng:** liên kết tài khoản nhận tiền với SePay, rồi lấy **số tài khoản ảo (VA)** của nó. Website phải hiện số VA này, không phải số tài khoản chính.
 2. **Mã thanh toán:** Cấu hình công ty → Cấu trúc mã thanh toán → thêm tiền tố **`UG`**, phần sau dài 6–10 ký tự, gồm chữ và số.
    (vn-travel giữ tiền tố của nó, hai website dùng chung một tài khoản ngân hàng.)
 3. **Tạo webhook mới** (không sửa webhook của vn-travel):
@@ -94,6 +94,14 @@ Front gọi API mới, nên front lên trước backend thì tab QR báo lỗi t
 | Backend | Deploy lại commit trước `78164ad`. **Giữ nguyên migration**: bảng mới không ảnh hưởng code cũ. |
 | Migration | Chỉ khi thật cần: `npm run migration:revert`. Lệnh này **xoá bảng `payment_orders`** (mất lịch sử đơn) và cột `sepay_id`. |
 | Webhook | Tắt webhook `UG` trên my.sepay.vn: tiền vẫn về tài khoản, chỉ không tự mở khoá học. Admin xử lý tay như cũ. |
+
+## Đã gặp khi deploy lần đầu (2026-12-03)
+
+- **Phải dùng số tài khoản ảo (VA) mà SePay cấp**, không dùng số tài khoản chính. Chuyển vào số chính thì tiền vẫn về ngân hàng, nhưng SePay không thấy giao dịch nên không gửi webhook (lịch sử webhook ghi "Chưa gửi"). Đặt `SEPAY_BANK_ACCOUNT=<số VA>` và `SEPAY_BANK_CODE` theo ngân hàng của tài khoản đó (đang dùng VPBank).
+- **Webhook bị 403 dù `.env` đúng:** `env_production` trong file pm2 `ecosystem.config.js` được ưu tiên hơn `.env`, và trong đó còn `SEPAY_WEBHOOK_SECRET_KEY` cũ. Chỉ để `NODE_ENV` trong file pm2, đặt `cwd: __dirname`, rồi chạy `pm2 delete` và `pm2 start ... --env production` (`restart` không bỏ được biến cũ).
+- **`npm ci` báo EPERM** ở `@ngrok/ngrok`: tiến trình pm2 `Udemy-practice-ngrok` đang giữ file đó. Gói này không có trong `package.json`, nên `npm ci` sẽ gỡ nó. Dừng tiến trình ngrok trước khi cài, rồi cài lại gói hoặc chuyển sang chạy ngrok CLI.
+- **Server chạy `dist/main.js`:** với bản sửa không có migration, phải chạy `npm run build` rồi `pm2 restart`. Chỉ `git pull` thì app vẫn chạy code cũ.
+- **Đổi giá khoá học:** đơn đang chờ có số tiền khác giá mới sẽ tự đóng, rồi một đơn mới được tạo theo giá mới (từ commit `5f07463`).
 
 ## Sau khi lên
 
