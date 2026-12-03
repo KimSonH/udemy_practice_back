@@ -115,6 +115,8 @@ paid_at, expires_at, created_at
   - Chưa có: nút huỷ đơn `needs_review` (hoàn tiền làm ở ngân hàng, đơn vẫn nằm trong danh sách); giao dịch thứ hai của cùng một đơn vẫn hiện ở "Unmatched" sau khi xác nhận đơn.
   - Lưu ý: nếu webhook SePay lọc theo tiền tố `UG`, giao dịch quên ghi mã sẽ không về backend này, nên không hiện ở "Unmatched".
 
+Các bước deploy lên production (Bước 1, 2, 5): xem [`sepay-deploy.md`](./sepay-deploy.md).
+
 **Bước 6: thử nghiệm**: chạy local qua tunnel (ngrok đã có sẵn ở `server_user_udemy`), giả lập giao dịch trên SePay, rồi một giao dịch thật nhỏ trên production.
 
 Mỗi bước là một commit riêng, theo từng repo.
