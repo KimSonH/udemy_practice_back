@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { safeCompare } from './safe-compare';
 
 @Injectable()
 export class IpnGuard implements CanActivate {
@@ -7,14 +8,14 @@ export class IpnGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
-    const authorizationHeader = request.headers['x-secret-key'];
+    const received = request.headers['x-secret-key'];
+    const expected = this.configService.get<string>('SEPAY_IPN_SECRET_KEY');
 
-    if (!authorizationHeader) {
+    // Refuse when either side is missing: two empty values must not match.
+    if (typeof received !== 'string' || !received || !expected) {
       return false;
     }
 
-    const expectedSecretKey = this.configService.get('SEPAY_IPN_SECRET_KEY');
-
-    return authorizationHeader === expectedSecretKey;
+    return safeCompare(received, expected);
   }
 }

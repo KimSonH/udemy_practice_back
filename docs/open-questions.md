@@ -13,6 +13,7 @@ Xếp theo mức độ nghiêm trọng. Nhóm 0 là **blocker hạ tầng** đã
 ## Nhóm 1 — Lỗ hổng cho phép lấy course mà không trả tiền (nghiêm trọng)
 
 1. **`POST /user-courses` (back, `src/user-courses/user-courses.controller.ts:46-49`) cho phép user tự tạo bản ghi sở hữu course với `status` VÀ `userId` tự chọn.**
+   **✅ ĐÃ SỬA (2026-12-03):** gỡ `POST /user-courses` (không client nào gọi; admin dùng `/admin/user-courses`). Cùng lúc gỡ `POST`, `GET /`, `GET /:id`, `PATCH /:id`, `DELETE /:id` của `/user-premiums` vì cùng lỗi, và `GET /user-premiums/sold-account/:id` giờ chỉ trả cho người đã mua account đó. Test: `src/payments/test/payment-security.spec.ts`.
    **✅ ĐÃ VERIFY BẰNG API THẬT (2026-08-10), CONFIRMED — không còn là nghi vấn đọc code, là exploit tái hiện được:**
    - Tạo 2 user test qua `/authentication/register`: User A (id=2) và User B (id=3).
    - Đăng nhập User A, gọi `POST /user-courses` với body `{"userId":2,"courseId":1,"status":"completed","orderBy":"self-test-exploit","orderId":"EXPLOIT-1","orderData":"{}"}` (course id=1 là course `type: "paid"` thật trong DB, tên "Javascript") → **201 Created**, `status: "completed"`.
@@ -26,10 +27,12 @@ Xếp theo mức độ nghiêm trọng. Nhóm 0 là **blocker hạ tầng** đã
    Ghi chú rủi ro đi kèm (biết để chủ động, không phải yêu cầu sửa): vì endpoint không có guard, về mặt kỹ thuật ai có được `sessionId` (JWT tự ký, gửi qua email cho admin) đều có thể tự gọi `verify-session` mà không cần là admin — nếu link email này từng bị lộ (forward nhầm, log server, proxy cache...) thì người ngoài có thể tự hoàn tất đơn hàng của chính họ mà admin chưa thực sự xác nhận đã nhận tiền. Rủi ro thấp trong vận hành bình thường (link random, JWT ký bằng secret, chỉ gửi qua email) nhưng nên biết trước khi mở rộng quy mô.
 
 3. **`PATCH /user-courses/:id` và `DELETE /user-courses/:id` không kiểm tra ownership** — `update()`/`remove()` (`src/user-courses/user-courses.controller.ts:151-171`) chỉ nhận `@Param('id')`, hoàn toàn không dùng `@Req() req: RequestWithUser`.
+   **✅ ĐÃ SỬA (2026-12-03):** gỡ cả hai route (không client nào gọi).
    **✅ ĐÃ VERIFY BẰNG API THẬT (2026-08-10), CONFIRMED:** Dùng token User A tạo 1 bản ghi enrollment (id=1, thuộc về User A). Đăng nhập bằng token **User B** (một tài khoản hoàn toàn khác), gọi `DELETE /user-courses/1` → **200 OK, `"User course deleted successfully"`**. Kiểm tra lại bằng token User A: danh sách course đã mua **về 0**, bản ghi đã bị User B xoá thành công. Xác nhận: bất kỳ user đã đăng nhập nào cũng xoá được record sở hữu course của người khác nếu biết/đoán được id (id là số nguyên tăng dần từ 1 — rất dễ đoán, có thể duyệt tuần tự 1,2,3... để xoá quyền truy cập của toàn bộ user khác trên hệ thống).
    Đây là lỗ hổng nặng nhất trong số các lỗ hổng đã tìm — không chỉ "mất tiền" (mục #1) mà còn cho phép **phá hoại**: ai đó có thể âm thầm xoá quyền truy cập course đã mua của người khác.
 
 4. **`POST /payments/orders` (tạo PayPal order) nhận `price` trực tiếp từ client, không so khớp với `course.price` trong DB** — về lý thuyết client có thể yêu cầu PayPal charge một số tiền khác giá thật (dù PayPal vẫn charge đúng số đó nên thiệt hại là ngược — trả ít hơn giá course).
+   **✅ ĐÃ SỬA (2026-12-03) cho khoá học:** PayPal tính giá từ `course.price`, bỏ qua `price` client gửi; `capture` chỉ hoàn tất `user_course` của chính người gọi và đúng `orderId`. **Premium vẫn còn lỗi này**: giá account nằm ở dịch vụ ngoài (`localhost:3304`), backend chưa có cách tra giá theo `accountId`.
 
 **Nếu các mục 1–4 không phải chủ đích**, đây là việc nên vá trước tiên vì ảnh hưởng trực tiếp tới doanh thu thực tế.
 
