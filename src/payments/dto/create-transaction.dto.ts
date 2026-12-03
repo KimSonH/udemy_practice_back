@@ -1,4 +1,6 @@
 export class CreateTransactionDto {
+  /** SePay's transaction id, used to drop re-sent webhooks. */
+  id: number;
   gateway: string;
   transactionDate: string;
   accountNumber?: string;

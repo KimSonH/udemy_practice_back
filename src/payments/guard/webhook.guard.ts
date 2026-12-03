@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash, timingSafeEqual } from 'crypto';
+import { safeCompare } from './safe-compare';
 
 @Injectable()
 export class WebhookGuard implements CanActivate {
@@ -31,21 +31,6 @@ export class WebhookGuard implements CanActivate {
       return false;
     }
 
-    return this.safeCompare(receivedApiKey, expectedApiKey);
-  }
-
-  /**
-   * Constant-time comparison. `===` returns as soon as two bytes differ, which
-   * leaks how much of the key a caller has already guessed.
-   *
-   * Both sides are hashed first because timingSafeEqual throws on a length
-   * mismatch: comparing the raw strings would mean an early return that
-   * reveals the expected key length. SHA-256 digests are always 32 bytes.
-   */
-  private safeCompare(received: string, expected: string): boolean {
-    const digest = (value: string) =>
-      createHash('sha256').update(value, 'utf8').digest();
-
-    return timingSafeEqual(digest(received), digest(expected));
+    return safeCompare(receivedApiKey, expectedApiKey);
   }
 }

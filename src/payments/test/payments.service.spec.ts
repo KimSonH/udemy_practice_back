@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { PaymentsService } from '../payments.service';
 import { SepayService } from '../sepay.service';
-import { TBTransactionService } from '../tb-transaction.service';
 import { UsersService } from 'src/users/users.service';
 import { UserCoursesService } from 'src/user-courses/user-courses.service';
 import { CoursesService } from 'src/courses/courses.service';
@@ -26,7 +25,6 @@ describe('PaymentsService', () => {
         { provide: CoursesService, useValue: {} },
         { provide: JwtService, useValue: {} },
         { provide: SepayService, useValue: {} },
-        { provide: TBTransactionService, useValue: {} },
       ],
     }).compile();
 

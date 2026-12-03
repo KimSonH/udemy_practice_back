@@ -49,6 +49,11 @@ async function bootstrap() {
     .setDescription('API documentation for the Udemy Practice')
     .setVersion('1.0')
     .addBearerAuth()
+    // SePay calls the webhook with `Authorization: Apikey <key>`.
+    .addApiKey(
+      { type: 'apiKey', in: 'header', name: 'Authorization' },
+      'sepay-webhook',
+    )
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

@@ -236,6 +236,14 @@ export class UserPremiumsService {
     }
   }
 
+  /** True only when this user has a completed purchase of the account. */
+  async ownsCompletedAccount(userId: number, accountId: number) {
+    const count = await this.userPremiumRepository.count({
+      where: { userId, accountId, status: 'completed' },
+    });
+    return count > 0;
+  }
+
   async getSoldAccountInfo(accountId: number) {
     try {
       const privateKey = this.configService.get('MASS_PRIVATE_KEY');
@@ -263,30 +271,6 @@ export class UserPremiumsService {
           'Failed to fetch sold account information',
       );
     }
-  }
-
-  async getPremiumAccountsOfCurrentUser(
-    userId: number,
-    query: PaginationParams,
-    status: 'completed' | 'pending' | 'failed' = 'completed',
-  ) {
-    const { page, limit, search, orderBy } = query;
-    const offset = (page - 1) * limit;
-    const order = { DESC: 'DESC', ASC: 'ASC' };
-
-    const [items, total] = await this.userPremiumRepository.findAndCount({
-      where: {
-        user: { id: userId },
-        status,
-        accountEmail: search ? ILike(`%${search}%`) : undefined,
-      },
-      order: { createdAt: order[orderBy] || 'DESC' },
-      relations: ['user'],
-      skip: page === 9999 ? undefined : offset,
-      take: page === 9999 ? undefined : limit,
-    });
-
-    return { items, total, page, limit };
   }
 
   async findAllAccountPremium(

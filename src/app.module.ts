@@ -50,6 +50,13 @@ import { InstructorsModule } from './instructors/instructors.module';
         SEPAY_CURRENCY: Joi.string().required(),
         SEPAY_WEBHOOK_SECRET_KEY: Joi.string().required(),
         SEPAY_IPN_SECRET_KEY: Joi.string().required(),
+        // Fixed when an order is created; 26000 was the old hard-coded rate.
+        USD_VND_RATE: Joi.number().integer().positive().default(26000),
+        // Account that receives bank transfers (linked to SePay). Optional so
+        // dev boots without it; creating a bank-transfer order then fails.
+        SEPAY_BANK_CODE: Joi.string(),
+        SEPAY_BANK_ACCOUNT: Joi.string(),
+        SEPAY_BANK_ACCOUNT_NAME: Joi.string(),
       }),
       isGlobal: true,
       load: [typeorm],

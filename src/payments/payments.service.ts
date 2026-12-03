@@ -17,9 +17,7 @@ import { User } from 'src/users/entities/user.entity';
 import { GenerateSessionDto } from './dto/generate-session.dto';
 import { CreateSepayPaymentDto } from './dto/create-sepay-payment.dto';
 import { SepayService } from './sepay.service';
-import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { randomBytes } from 'crypto';
-import { TBTransactionService } from './tb-transaction.service';
 import { SepayIPNDto } from './dto/ipn.dto';
 import { UsersService } from 'src/users/users.service';
 @Injectable()
@@ -36,7 +34,6 @@ export class PaymentsService {
     private readonly coursesService: CoursesService,
     private readonly jwtService: JwtService,
     private readonly sepayService: SepayService,
-    private readonly tbTransactionService: TBTransactionService,
   ) {
     this.client = new Client({
       clientCredentialsAuthCredentials: {
@@ -59,8 +56,14 @@ export class PaymentsService {
   }
 
   async createOrder(user: User, createOrderDto: CreateOrderDto) {
-    const { courseId, price } = createOrderDto;
-    await this.coursesService.getCourseById(courseId);
+    const { courseId } = createOrderDto;
+    const course = await this.coursesService.getCourseById(courseId);
+    // Charge the price stored on the course, never the one the client sends.
+    const priceUsd = Number(course.price);
+    if (!Number.isFinite(priceUsd) || priceUsd <= 0) {
+      throw new BadRequestException('Course price is not configured yet');
+    }
+    const price = priceUsd.toFixed(2);
     const collect = {
       body: {
         intent: CheckoutPaymentIntent.Capture,
@@ -68,11 +71,11 @@ export class PaymentsService {
           {
             amount: {
               currencyCode: 'USD',
-              value: price.toString(),
+              value: price,
               breakdown: {
                 itemTotal: {
                   currencyCode: 'USD',
-                  value: price.toString(),
+                  value: price,
                 },
               },
             },
@@ -132,12 +135,17 @@ export class PaymentsService {
     }
   }
 
-  async captureOrder(orderID: string, userCourseId: number) {
+  async captureOrder(orderID: string, userCourseId: number, user: User) {
     const collect = {
       id: orderID,
       prefer: 'return=minimal',
     };
     const userCourse = await this.userCoursesService.findOne(userCourseId);
+    // The enrollment must belong to the caller and to this very PayPal order,
+    // otherwise a cheap order could complete someone else's enrollment.
+    if (userCourse.userId !== user.id || userCourse.orderId !== orderID) {
+      throw new BadRequestException('User course not found');
+    }
     try {
       const { body, ...httpResponse } =
         await this.ordersController.captureOrder(collect);
@@ -319,7 +327,7 @@ export class PaymentsService {
     const cancelUrl = `${this.configService.get('SITE_URL')}/courses/${course.id}`;
     const checkoutPayload = this.sepayService.initOneTimePaymentFields({
       invoiceNumber,
-      amount: amount * 26000,
+      amount: amount * Number(this.configService.get('USD_VND_RATE')),
       description,
       customerId: String(user.id),
       successUrl,
@@ -331,10 +339,6 @@ export class PaymentsService {
       checkoutUrl: checkoutPayload.checkoutUrl,
       fields: checkoutPayload.fields,
     };
-  }
-
-  async handleSepayWebhook(payload: CreateTransactionDto) {
-    return this.tbTransactionService.createFromWebhook(payload);
   }
 
   private buildSepayInvoiceNumber(userId: number, courseId: number) {

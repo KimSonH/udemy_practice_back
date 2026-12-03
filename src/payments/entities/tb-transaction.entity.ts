@@ -10,6 +10,10 @@ export class TBTransaction {
   @PrimaryGeneratedColumn()
   id: number;
 
+  /** SePay's own transaction id. Unique, so a re-sent webhook is a no-op. */
+  @Column({ name: 'sepay_id', type: 'bigint', unique: true, nullable: true })
+  sepayId: string | null;
+
   @Column({ name: 'gateway', type: 'varchar', length: 100 })
   gateway: string;
 
