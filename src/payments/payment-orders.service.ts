@@ -63,6 +63,9 @@ export class PaymentOrdersService {
       throw new BadRequestException('You already own this course');
     }
 
+    const fxRate = this.fxRate();
+    const amountVnd = Math.round(priceUsd * fxRate);
+
     // Same buyer, same course, still open: hand back that order so a reload
     // does not leave several pending codes for one purchase.
     let order = await this.orders.findOne({
@@ -75,15 +78,20 @@ export class PaymentOrdersService {
       },
       order: { createdAt: 'DESC' },
     });
+    // Price or rate changed since: close the old code rather than ask for a
+    // stale amount. A transfer that still lands on it is matched as usual.
+    if (order && order.amountVnd !== amountVnd) {
+      await this.orders.update(order.id, { status: 'expired' });
+      order = null;
+    }
     if (!order) {
-      const fxRate = this.fxRate();
       order = await this.insertWithUniqueCode({
         userId,
         productType: 'course',
         productRef: course.id,
         amountUsd: priceUsd.toFixed(2),
         fxRate,
-        amountVnd: Math.round(priceUsd * fxRate),
+        amountVnd,
         expiresAt: new Date(Date.now() + ORDER_TTL_MS),
       });
     }

@@ -138,6 +138,21 @@ describe('PaymentOrdersService', () => {
       expect(orders.save).not.toHaveBeenCalled();
     });
 
+    it('replaces an open order whose amount no longer matches the price', async () => {
+      const { service, courses, orders } = setup();
+      courses.findOne.mockResolvedValue({ id: 3, type: 'paid', price: '0.10' });
+      orders.findOne.mockResolvedValue(pendingOrder({ amountVnd: 125000 }));
+
+      const res = await service.createSepayOrder(7, {
+        productType: 'course',
+        productRef: 3,
+      });
+
+      expect(orders.update).toHaveBeenCalledWith(5, { status: 'expired' });
+      expect(res.amountVnd).toBe(2500);
+      expect(res.code).not.toBe('UGABCD2345');
+    });
+
     it.each([
       ['a free course', { id: 3, type: 'free', price: '0' }],
       ['a course without price', { id: 3, type: 'paid', price: null }],
