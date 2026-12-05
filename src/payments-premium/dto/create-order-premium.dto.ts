@@ -1,14 +1,20 @@
-import { IsEmail, IsNotEmpty, IsNumber } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsOptional, Min } from 'class-validator';
 
-export class CreateOrderPremiumDto {
+/** A buyer saying they paid for a premium account; an admin approves it. */
+export class RequestPremiumDto {
+  @IsInt()
+  @Min(1)
+  accountId: number;
+
   @IsEmail()
   accountEmail: string;
 
-  @IsNotEmpty()
-  @IsNumber()
-  price: number;
+  @IsIn(['vietqr', 'paypal'])
+  orderBy: 'vietqr' | 'paypal';
+}
 
-  @IsNotEmpty()
-  @IsNumber()
-  accountId: number;
+export class AdminPremiumOrdersQuery {
+  @IsOptional()
+  @IsIn(['pending', 'completed', 'failed'])
+  status?: 'pending' | 'completed' | 'failed';
 }

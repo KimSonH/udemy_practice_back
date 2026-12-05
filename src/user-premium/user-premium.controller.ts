@@ -1,15 +1,12 @@
 import {
   Controller,
   Get,
-  Post,
-  Body,
   Param,
   Query,
   UseGuards,
   Req,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfirmVietQRDto } from './dto/create-user-premium.dto';
 import { PaginationParams } from 'src/common/pagination.type';
 import JwtAuthenticationGuard from 'src/authentication/guard/jwt-authentication.guard';
 import {
@@ -77,19 +74,5 @@ export class UserPremiumsController {
       status: true,
       data: result,
     };
-  }
-
-  @ApiOperation({ summary: 'Confirm payment VietQR' })
-  @ApiResponse({ status: 200, description: 'Confirmation successful' })
-  @Post('vietqr/confirm')
-  async confirmVietQRPayment(
-    @Req() req: RequestWithUser,
-    @Body() dto: ConfirmVietQRDto,
-  ) {
-    return this.userPremiumsService.confirmVietQRPayment({
-      userId: req.user.id,
-      accountId: dto.accountId,
-      accountEmail: dto.accountEmail,
-    });
   }
 }
