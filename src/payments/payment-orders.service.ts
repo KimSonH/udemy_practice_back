@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -19,6 +20,8 @@ import { Course } from 'src/courses/entities/courses.entity';
 import { UserCourse } from 'src/user-courses/entities/user-course.entity';
 import { UserCoursesService } from 'src/user-courses/user-courses.service';
 import { PostgresErrorCode } from 'src/database/postgresErrorCodes.enum';
+import { UserPremium } from 'src/user-premium/entities/user-premium.entity';
+import { UserPremiumsService } from 'src/user-premium/user-premium.service';
 import {
   PaymentOrder,
   PaymentOrderStatus,
@@ -43,36 +46,25 @@ export class PaymentOrdersService {
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService,
     private readonly userCoursesService: UserCoursesService,
+    private readonly userPremiumService: UserPremiumsService,
   ) {}
 
   /** Creates (or reuses) the buyer's open order for a paid course. */
   async createSepayOrder(userId: number, dto: CreateSepayOrderDto) {
     const bank = this.bankInfo();
-    const course = await this.dataSource.getRepository(Course).findOne({
-      where: { id: dto.productRef, status: 'active' },
-      select: { id: true, type: true, price: true },
-    });
-    if (!course) {
-      throw new NotFoundException('Course not found');
-    }
-    const priceUsd = Number(course.price);
-    if (course.type === 'free' || !Number.isFinite(priceUsd) || priceUsd <= 0) {
-      throw new BadRequestException('This course is not for sale');
-    }
-    if (await this.userCoursesService.owns(userId, course.id)) {
-      throw new BadRequestException('You already own this course');
-    }
+    const { productType } = dto;
+    const { productRef, amountVnd, amountUsd, fxRate } =
+      productType === 'premium'
+        ? await this.pricePremium(userId, dto)
+        : await this.priceCourse(userId, dto.productRef);
 
-    const fxRate = this.fxRate();
-    const amountVnd = Math.round(priceUsd * fxRate);
-
-    // Same buyer, same course, still open: hand back that order so a reload
+    // Same buyer, same product, still open: hand back that order so a reload
     // does not leave several pending codes for one purchase.
     let order = await this.orders.findOne({
       where: {
         userId,
-        productType: 'course',
-        productRef: course.id,
+        productType,
+        productRef,
         status: 'pending',
         expiresAt: MoreThan(new Date()),
       },
@@ -87,9 +79,9 @@ export class PaymentOrdersService {
     if (!order) {
       order = await this.insertWithUniqueCode({
         userId,
-        productType: 'course',
-        productRef: course.id,
-        amountUsd: priceUsd.toFixed(2),
+        productType,
+        productRef,
+        amountUsd,
         fxRate,
         amountVnd,
         expiresAt: new Date(Date.now() + ORDER_TTL_MS),
@@ -110,6 +102,71 @@ export class PaymentOrdersService {
           amount: String(order.amountVnd),
           des: order.code,
         }).toString(),
+    };
+  }
+
+  private async priceCourse(userId: number, courseId: number) {
+    const course = await this.dataSource.getRepository(Course).findOne({
+      where: { id: courseId, status: 'active' },
+      select: { id: true, type: true, price: true },
+    });
+    if (!course) {
+      throw new NotFoundException('Course not found');
+    }
+    const priceUsd = Number(course.price);
+    if (course.type === 'free' || !Number.isFinite(priceUsd) || priceUsd <= 0) {
+      throw new BadRequestException('This course is not for sale');
+    }
+    if (await this.userCoursesService.owns(userId, course.id)) {
+      throw new BadRequestException('You already own this course');
+    }
+    const fxRate = this.fxRate();
+    return {
+      productRef: course.id,
+      amountUsd: priceUsd.toFixed(2),
+      fxRate,
+      amountVnd: Math.round(priceUsd * fxRate),
+    };
+  }
+
+  /**
+   * Premium accounts have one flat price, set on the server. The buyer's
+   * pending user_premium row is created here too, so the admin's Premium
+   * Orders page sees the purchase even if the transfer needs review.
+   */
+  private async pricePremium(userId: number, dto: CreateSepayOrderDto) {
+    const accountId = dto.productRef;
+    const premium = this.dataSource.getRepository(UserPremium);
+    const sold = await premium.findOne({
+      where: { accountId, status: 'completed' },
+    });
+    if (sold) {
+      throw new BadRequestException(
+        sold.userId === userId
+          ? 'You already own this account'
+          : 'This account has already been sold',
+      );
+    }
+    const pending = await premium.exists({
+      where: { userId, accountId, status: 'pending' },
+    });
+    if (!pending) {
+      await premium.insert({
+        userId,
+        accountId,
+        accountEmail: dto.accountEmail,
+        orderBy: 'sepay_bank',
+        status: 'pending',
+      });
+    }
+
+    const amountVnd = this.positiveInt('PREMIUM_PRICE_VND', 125000);
+    const amountUsd = this.positiveInt('PREMIUM_PRICE_USD', 5);
+    return {
+      productRef: accountId,
+      amountUsd: amountUsd.toFixed(2),
+      fxRate: Math.round(amountVnd / amountUsd),
+      amountVnd,
     };
   }
 
@@ -190,22 +247,32 @@ export class PaymentOrdersService {
 
     const paid = Math.round(Number(payload.transferAmount));
     const late = order.expiresAt <= new Date();
-    const status = !late && paid >= order.amountVnd ? 'paid' : 'needs_review';
+    let status: PaymentOrderStatus =
+      !late && paid >= order.amountVnd ? 'paid' : 'needs_review';
 
-    await manager.update(PaymentOrder, order.id, {
-      status,
-      sepayTransactionId: String(payload.id),
-      paidAmountVnd: paid,
-      paidAt: new Date(),
-    });
     if (status === 'paid') {
-      await this.grantCourse(manager, order);
+      try {
+        await this.grant(manager, order);
+      } catch (error) {
+        // e.g. the premium account was sold meanwhile, or the account
+        // service is down: keep the money on the order for the admin.
+        this.logger.error(
+          `Order ${code} paid but not delivered: ${error?.message ?? error}`,
+        );
+        status = 'needs_review';
+      }
     } else {
       this.logger.warn(
         `Order ${code} needs review: paid ${paid}/${order.amountVnd} VND` +
           (late ? ', after expiry' : ''),
       );
     }
+    await manager.update(PaymentOrder, order.id, {
+      status,
+      sepayTransactionId: String(payload.id),
+      paidAmountVnd: paid,
+      paidAt: new Date(),
+    });
   }
 
   /** Admin: orders in one status, newest first, with buyer and course. */
@@ -215,10 +282,12 @@ export class PaymentOrdersService {
               o.paid_amount_vnd::float8 AS "paidAmountVnd",
               o.sepay_transaction_id::text AS "sepayTransactionId",
               o.paid_at AS "paidAt", o.expires_at AS "expiresAt",
-              o.created_at AS "createdAt", u.email, c.name AS "courseName"
+              o.created_at AS "createdAt", u.email,
+              COALESCE(c.name, 'Premium account #' || o.product_ref) AS "courseName"
          FROM payment_orders o
          JOIN "user" u ON u.id = o.user_id
-         LEFT JOIN course c ON c.id = o.product_ref
+         LEFT JOIN course c
+                ON c.id = o.product_ref AND o.product_type = 'course'
         WHERE o.status = $1
         ORDER BY o.created_at DESC
         LIMIT 100`,
@@ -282,11 +351,51 @@ export class PaymentOrdersService {
         throw new BadRequestException('Pick the transfer that paid this order');
       }
 
+      await this.grant(manager, order);
       await manager.update(PaymentOrder, order.id, update);
-      await this.grantCourse(manager, order);
       this.logger.log(`Order ${code} confirmed by admin`);
       return { code, status: 'paid' as const };
     });
+  }
+
+  private grant(manager: EntityManager, order: PaymentOrder) {
+    return order.productType === 'premium'
+      ? this.grantPremium(manager, order)
+      : this.grantCourse(manager, order);
+  }
+
+  /**
+   * Marks the account sold first (outside the DB), then completes the buyer's
+   * premium row. If the account service fails nothing here was written.
+   */
+  private async grantPremium(manager: EntityManager, order: PaymentOrder) {
+    const accountId = order.productRef;
+    const soldTo = await manager.findOne(UserPremium, {
+      where: { accountId, status: 'completed' },
+    });
+    if (soldTo && soldTo.userId !== order.userId) {
+      throw new ConflictException(
+        `Account ${accountId} was sold to another buyer`,
+      );
+    }
+    if (soldTo) return;
+
+    await this.userPremiumService.markAccountSold(accountId);
+
+    const done = await manager.update(
+      UserPremium,
+      { userId: order.userId, accountId, status: 'pending' },
+      { status: 'completed', orderBy: 'sepay_bank', orderId: order.code },
+    );
+    if (!done.affected) {
+      throw new NotFoundException(`No pending premium row for ${order.code}`);
+    }
+    // Nobody else can get this account now.
+    await manager.update(
+      UserPremium,
+      { accountId, status: 'pending' },
+      { status: 'failed' },
+    );
   }
 
   private async grantCourse(manager: EntityManager, order: PaymentOrder) {
@@ -373,6 +482,15 @@ export class PaymentOrdersService {
       throw new ServiceUnavailableException('USD_VND_RATE is not configured');
     }
     return rate;
+  }
+
+  private positiveInt(key: string, fallback: number): number {
+    const raw = this.configService.get(key);
+    const value = raw == null || raw === '' ? fallback : Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new ServiceUnavailableException(`${key} is misconfigured`);
+    }
+    return value;
   }
 
   private bankInfo() {

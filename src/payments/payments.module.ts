@@ -8,6 +8,7 @@ import { CoursesModule } from 'src/courses/courses.module';
 import { JwtModule } from '@nestjs/jwt';
 import { SepayService } from './sepay.service';
 import { PaymentOrdersService } from './payment-orders.service';
+import { UserPremiumModule } from 'src/user-premium/user-premium.module';
 import { PaymentOrder } from './entities/payment-order.entity';
 import { TBTransaction } from './entities/tb-transaction.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -19,6 +20,7 @@ import { UsersModule } from 'src/users/users.module';
     UsersModule,
     UserCoursesModule,
     CoursesModule,
+    UserPremiumModule,
     JwtModule,
     TypeOrmModule.forFeature([TBTransaction, PaymentOrder]),
   ],
