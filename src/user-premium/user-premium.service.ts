@@ -133,41 +133,6 @@ export class UserPremiumsService {
     }
   }
 
-  async updateStatusByAccountId(
-    userId: number,
-    accountId: number,
-    accountEmail: string,
-    status: 'pending' | 'completed' | 'failed',
-  ) {
-    try {
-      const userPremium = await this.userPremiumRepository.findOne({
-        where: {
-          user: { id: userId },
-          accountId,
-          accountEmail,
-        },
-        relations: this.relations,
-      });
-
-      if (!userPremium) {
-        throw new BadRequestException(
-          'User premium not found for update by account_id',
-        );
-      }
-
-      userPremium.status = status;
-      await this.userPremiumRepository.save(userPremium);
-      return userPremium;
-    } catch (error) {
-      this.logger.error(
-        `Error updating status by account_id: ${error.message}`,
-      );
-      throw new BadRequestException(
-        'Error updating user premium status by account_id',
-      );
-    }
-  }
-
   async findOneWithUserId(
     userId: number,
     id: number,
@@ -310,60 +275,19 @@ export class UserPremiumsService {
     }
   }
 
-  async confirmVietQRPayment(params: {
-    userId: number;
-    accountId: number;
-    accountEmail: string;
-  }) {
-    const { userId, accountId, accountEmail } = params;
-
-    let userPremium = await this.userPremiumRepository.findOne({
-      where: {
-        user: { id: userId },
-        accountId,
-        accountEmail,
-      },
-      relations: ['user'],
-    });
-
-    if (!userPremium) {
-      userPremium = await this.create({
-        userId,
-        accountEmail,
-        accountId,
-        orderBy: 'vietqr',
-        status: 'completed',
-      });
-    } else {
-      userPremium.status = 'completed';
-      userPremium.orderBy = 'vietqr';
-      await this.userPremiumRepository.save(userPremium);
-    }
-
-    try {
-      const privateKey = this.configService.get('MASS_PRIVATE_KEY');
-      await firstValueFrom(
-        this.httpService.post(
-          'http://localhost:3304/api/account-service/sold-account',
-          { account_id: Number(accountId) },
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              'x-Private-key': privateKey,
-            },
+  /** Tells the mass-account service the account is sold. Throws on failure. */
+  async markAccountSold(accountId: number) {
+    await firstValueFrom(
+      this.httpService.post(
+        'http://localhost:3304/api/account-service/sold-account',
+        { account_id: Number(accountId) },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'x-Private-key': this.configService.get('MASS_PRIVATE_KEY'),
           },
-        ),
-      );
-      this.logger.log(`Sold-account API called for accountId: ${accountId}`);
-    } catch (err) {
-      this.logger.error(
-        `Failed to call sold-account API: ${err?.message || err}`,
-      );
-    }
-
-    return {
-      message: 'VietQR payment confirmed successfully',
-      userPremiumId: userPremium.id,
-    };
+        },
+      ),
+    );
   }
 }

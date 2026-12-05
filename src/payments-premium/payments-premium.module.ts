@@ -1,14 +1,14 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { PaymentsPremiumService } from './payments-premium.service';
 import { PaymentsPremiumController } from './payments-premium.controller';
-import { ConfigModule } from '@nestjs/config';
-import { JwtModule } from '@nestjs/jwt';
+import { PaymentsPremiumAdminController } from './payments-premium.admin.controller';
 import { UserPremiumModule } from 'src/user-premium/user-premium.module';
-import { HttpModule } from '@nestjs/axios';
+import { UserPremium } from 'src/user-premium/entities/user-premium.entity';
 
 @Module({
-  imports: [ConfigModule, JwtModule, UserPremiumModule, HttpModule],
-  controllers: [PaymentsPremiumController],
+  imports: [TypeOrmModule.forFeature([UserPremium]), UserPremiumModule],
+  controllers: [PaymentsPremiumController, PaymentsPremiumAdminController],
   providers: [PaymentsPremiumService],
 })
 export class PaymentsPremiumModule {}
