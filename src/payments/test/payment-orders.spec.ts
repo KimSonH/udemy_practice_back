@@ -11,6 +11,7 @@ import { PaymentOrder } from '../entities/payment-order.entity';
 import { TBTransaction } from '../entities/tb-transaction.entity';
 import { UserCourse } from 'src/user-courses/entities/user-course.entity';
 import { CreateTransactionDto } from '../dto/create-transaction.dto';
+import { UserPremium } from 'src/user-premium/entities/user-premium.entity';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -39,20 +40,38 @@ function setup(env: Record<string, unknown> = {}) {
     update: jest.fn(),
     exists: jest.fn().mockResolvedValue(false),
   };
+  const premium = {
+    findOne: jest.fn().mockResolvedValue(null),
+    exists: jest.fn().mockResolvedValue(false),
+    insert: jest.fn(),
+  };
   const dataSource = {
-    getRepository: jest.fn(() => courses),
+    getRepository: jest.fn((entity: unknown) =>
+      entity === UserPremium ? premium : courses,
+    ),
     transaction: jest.fn(async (cb: (m: typeof manager) => unknown) =>
       cb(manager),
     ),
   };
   const userCourses = { owns: jest.fn().mockResolvedValue(false) };
+  const userPremium = { markAccountSold: jest.fn() };
   const service = new PaymentOrdersService(
     orders,
     dataSource as never,
     config,
     userCourses as never,
+    userPremium as never,
   );
-  return { service, orders, courses, manager, dataSource, userCourses };
+  return {
+    service,
+    orders,
+    courses,
+    premium,
+    manager,
+    dataSource,
+    userCourses,
+    userPremium,
+  };
 }
 
 function pendingOrder(over: Partial<PaymentOrder> = {}): PaymentOrder {
@@ -500,5 +519,114 @@ describe('PaymentsController sepay webhook', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({ success: true });
+  });
+
+  describe('premium accounts', () => {
+    const premiumOrder = (over: Partial<PaymentOrder> = {}) =>
+      pendingOrder({
+        productType: 'premium',
+        productRef: 42,
+        amountVnd: 125000,
+        ...over,
+      });
+
+    it('prices premium on the server and records a pending row', async () => {
+      const t = setup();
+      const res = await t.service.createSepayOrder(7, {
+        productType: 'premium',
+        productRef: 42,
+        accountEmail: 'acc@x.com',
+      });
+      expect(res.amountVnd).toBe(125000);
+      expect(t.premium.insert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 7,
+          accountId: 42,
+          status: 'pending',
+        }),
+      );
+      expect(t.orders.save.mock.calls[0][0]).toMatchObject({
+        productType: 'premium',
+        productRef: 42,
+        amountUsd: '5.00',
+      });
+    });
+
+    it('PREMIUM_PRICE_VND overrides the price', async () => {
+      const t = setup({ PREMIUM_PRICE_VND: '150000' });
+      const res = await t.service.createSepayOrder(7, {
+        productType: 'premium',
+        productRef: 42,
+        accountEmail: 'acc@x.com',
+      });
+      expect(res.amountVnd).toBe(150000);
+    });
+
+    it('refuses an account already sold', async () => {
+      const t = setup();
+      t.premium.findOne.mockResolvedValue({ userId: 8, status: 'completed' });
+      await expect(
+        t.service.createSepayOrder(7, {
+          productType: 'premium',
+          productRef: 42,
+          accountEmail: 'acc@x.com',
+        }),
+      ).rejects.toThrow('already been sold');
+    });
+
+    it('full transfer marks the account sold and completes the buyer row', async () => {
+      const t = setup();
+      t.manager.findOne
+        .mockResolvedValueOnce(premiumOrder()) // the order (locked)
+        .mockResolvedValueOnce(null); // nobody owns the account yet
+      t.manager.update.mockResolvedValue({ affected: 1 });
+      await t.service.handleBankWebhook(
+        transfer({ content: 'UGABCD2345', transferAmount: 125000 }),
+      );
+      expect(t.userPremium.markAccountSold).toHaveBeenCalledWith(42);
+      expect(t.manager.update).toHaveBeenCalledWith(
+        UserPremium,
+        { userId: 7, accountId: 42, status: 'pending' },
+        expect.objectContaining({ status: 'completed', orderId: 'UGABCD2345' }),
+      );
+      expect(t.manager.update).toHaveBeenLastCalledWith(
+        PaymentOrder,
+        5,
+        expect.objectContaining({ status: 'paid' }),
+      );
+    });
+
+    it('account sold to someone else meanwhile: needs review, nothing sold', async () => {
+      const t = setup();
+      t.manager.findOne
+        .mockResolvedValueOnce(premiumOrder())
+        .mockResolvedValueOnce({ userId: 99, status: 'completed' });
+      await t.service.handleBankWebhook(
+        transfer({ content: 'UGABCD2345', transferAmount: 125000 }),
+      );
+      expect(t.userPremium.markAccountSold).not.toHaveBeenCalled();
+      expect(t.manager.update).toHaveBeenLastCalledWith(
+        PaymentOrder,
+        5,
+        expect.objectContaining({ status: 'needs_review' }),
+      );
+    });
+
+    it('account service down: needs review, buyer row untouched', async () => {
+      const t = setup();
+      t.manager.findOne
+        .mockResolvedValueOnce(premiumOrder())
+        .mockResolvedValueOnce(null);
+      t.userPremium.markAccountSold.mockRejectedValue(new Error('down'));
+      await t.service.handleBankWebhook(
+        transfer({ content: 'UGABCD2345', transferAmount: 125000 }),
+      );
+      expect(t.manager.update).toHaveBeenCalledTimes(1);
+      expect(t.manager.update).toHaveBeenCalledWith(
+        PaymentOrder,
+        5,
+        expect.objectContaining({ status: 'needs_review' }),
+      );
+    });
   });
 });

@@ -5,6 +5,8 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
+export type PaymentProductType = 'course' | 'premium';
+
 export type PaymentOrderStatus =
   | 'pending'
   | 'paid'
@@ -27,9 +29,9 @@ export class PaymentOrder {
   @Column({ name: 'user_id', type: 'int' })
   userId: number;
 
-  /** Only 'course' for now; 'premium' waits for a server-side price. */
+  /** 'course': productRef is a course id. 'premium': a mass-account id. */
   @Column({ name: 'product_type', type: 'varchar', length: 20 })
-  productType: 'course';
+  productType: PaymentProductType;
 
   @Column({ name: 'product_ref', type: 'int' })
   productRef: number;
