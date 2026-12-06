@@ -7,6 +7,7 @@ import { BadRequestException } from '@nestjs/common';
  */
 export const PROFILE_LINK_HOSTS = {
   website: null,
+  udemy: ['udemy.com'],
   linkedin: ['linkedin.com'],
   youtube: ['youtube.com', 'youtu.be'],
   facebook: ['facebook.com', 'fb.com'],
