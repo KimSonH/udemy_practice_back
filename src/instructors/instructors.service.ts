@@ -22,8 +22,16 @@ import { ApplyInstructorDto } from './dto/apply-instructor.dto';
  */
 export const SUSPENDED_REASON = 'The instructor account is suspended.';
 
+/**
+ * The platform's cut of every sale, on both channels: of QR money the
+ * platform holds it keeps this much, and of PayPal money the instructor holds
+ * they owe it this much. The single place to change the split; the front
+ * reads it from GET /instructors/revenue-share.
+ */
+export const PLATFORM_SHARE = 0.3;
+
 /** The instructor's cut of each sale. */
-export const INSTRUCTOR_SHARE = 0.7;
+export const INSTRUCTOR_SHARE = 1 - PLATFORM_SHARE;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const earning = (price: number) => cents(price * INSTRUCTOR_SHARE);

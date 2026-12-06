@@ -318,6 +318,15 @@ export class UserCoursesService {
     });
   }
 
+  /** The buyer's order for a course: a completed one if any, else the latest. */
+  async findOrder(userId: number, courseId: number) {
+    const rows = await this.userCourseRepository.find({
+      where: { userId, courseId },
+      order: { id: 'DESC' },
+    });
+    return rows.find((r) => r.status === 'completed') ?? rows[0] ?? null;
+  }
+
   async findOneByCourseId(
     courseId: number,
     userId: number,

@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import {
   Client,
   Environment,
@@ -14,7 +19,6 @@ import { CoursesService } from 'src/courses/courses.service';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { User } from 'src/users/entities/user.entity';
-import { GenerateSessionDto } from './dto/generate-session.dto';
 import { CreateSepayPaymentDto } from './dto/create-sepay-payment.dto';
 import { SepayService } from './sepay.service';
 import { randomBytes } from 'crypto';
@@ -178,43 +182,30 @@ export class PaymentsService {
     }
   }
 
-  async generateLinkSession(body: GenerateSessionDto) {
-    const { userId, courseId, orderBy } = body;
-    const userCourse = await this.createUserCourseWithStatus({
+  /**
+   * Buyer says they paid by PayPal.me: record (or reuse) a pending order for
+   * the signed-in user. Nothing returned here can complete it; an admin checks
+   * the money arrived and approves the order in the admin site.
+   */
+  async requestPaypalCourse(userId: number, courseId: number) {
+    const course = await this.coursesService.getCourseById(courseId);
+    if (!course || course.status !== 'active') {
+      throw new BadRequestException('Course not found');
+    }
+    const existing = await this.userCoursesService.findOrder(userId, courseId);
+    if (existing?.status === 'completed') {
+      throw new ConflictException('You already own this course');
+    }
+    if (existing?.status === 'pending' && existing.orderBy === 'paypal') {
+      return { id: existing.id };
+    }
+    const created = await this.createUserCourseWithStatus({
       userId,
       courseId,
       status: 'pending',
-      orderBy,
+      orderBy: 'paypal',
     });
-    const payload: {
-      userId: number;
-      courseId: number;
-      userCourseId: number;
-    } = { userId, courseId, userCourseId: userCourse.id };
-    const token = this.jwtService.sign(payload, {
-      secret: this.configService.get('JWT_VERIFICATION_TOKEN_SECRET'),
-      expiresIn: `${this.configService.get('JWT_VERIFICATION_TOKEN_EXPIRATION_TIME')}s`,
-    });
-    return token;
-  }
-
-  async verifySession(session: string) {
-    try {
-      const payload = this.jwtService.verify(session, {
-        secret: this.configService.get('JWT_VERIFICATION_TOKEN_SECRET'),
-      });
-      if (
-        typeof payload === 'object' &&
-        'userId' in payload &&
-        'courseId' in payload &&
-        'userCourseId' in payload
-      ) {
-        return payload;
-      }
-      throw new BadRequestException('Invalid session');
-    } catch {
-      throw new BadRequestException('Invalid session');
-    }
+    return { id: created.id };
   }
 
   async verifySessionSuccess(session: string) {
@@ -273,25 +264,6 @@ export class PaymentsService {
     } catch (error) {
       throw new Error(error.message);
     }
-  }
-
-  async updateUserCourseWithStatus(
-    body: {
-      userCourseId: number;
-      userId: number;
-      courseId: number;
-    },
-    status: 'pending' | 'completed' | 'failed',
-  ) {
-    const { userCourseId } = body;
-    const userCourse = await this.userCoursesService.findOne(userCourseId);
-    if (userCourse.status !== 'completed') {
-      await this.userCoursesService.update(userCourse.id, {
-        status,
-      });
-    }
-
-    return userCourse;
   }
 
   async createSepayCheckout(user: User, body: CreateSepayPaymentDto) {

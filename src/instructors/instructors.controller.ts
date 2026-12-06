@@ -19,7 +19,11 @@ import JwtAdminAuthenticationGuard from 'src/authentication/guard/jwt-admin-auth
 import { RequestWithUser } from 'src/authentication/requestWithUser.interface';
 import LocalFilesInterceptor from 'src/interceptors/localFiles.interceptor';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
-import { InstructorsService } from './instructors.service';
+import {
+  INSTRUCTOR_SHARE,
+  InstructorsService,
+  PLATFORM_SHARE,
+} from './instructors.service';
 import { InstructorGuard } from './instructor.guard';
 import {
   ApplyInstructorDto,
@@ -119,6 +123,14 @@ export class InstructorMeController {
 @Controller('instructors')
 export class InstructorsController {
   constructor(private readonly instructorsService: InstructorsService) {}
+
+  @ApiOperation({
+    summary: 'How each sale splits between instructor and platform',
+  })
+  @Get('revenue-share')
+  revenueShare() {
+    return { instructor: INSTRUCTOR_SHARE, platform: PLATFORM_SHARE };
+  }
 
   @ApiOperation({ summary: "An instructor's public page and courses on sale" })
   @Get(':id')
