@@ -1020,11 +1020,16 @@ export class CoursesService {
     }
     if (course.ownerUserId) {
       const [owner] = await this.dataSource.query(
-        `SELECT concat_ws(' ', first_name, last_name) AS name
-         FROM "user" WHERE id = $1 AND deleted_at IS NULL`,
+        `SELECT concat_ws(' ', u.first_name, u.last_name) AS name,
+                p.paypal_me_url AS paypal
+         FROM "user" u
+         LEFT JOIN instructor_profile p ON p.user_id = u.id AND p.status = 'approved'
+         WHERE u.id = $1 AND u.deleted_at IS NULL`,
         [course.ownerUserId],
       );
       course.creatorName = owner?.name?.trim() || null;
+      // Buyers pay PayPal straight to the instructor when they set a link.
+      course.creatorPaypalMeUrl = owner?.paypal ?? null;
     }
     return course;
   }

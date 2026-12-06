@@ -33,7 +33,11 @@ export interface CreatorRevenue {
 }
 
 /** Gateways that take money. Anything else (an admin grant) is not a sale. */
-export const PAID_GATEWAYS = ['paypal', 'sepay', 'vietqr'];
+/** Money the platform receives: QR / bank transfer and its own PayPal. */
+export const PLATFORM_GATEWAYS = ['paypal', 'sepay', 'vietqr', 'sepay_bank'];
+/** Money paid straight to the instructor's own PayPal.me link. */
+export const INSTRUCTOR_GATEWAYS = ['paypal_me'];
+export const PAID_GATEWAYS = [...PLATFORM_GATEWAYS, ...INSTRUCTOR_GATEWAYS];
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** YYYY-MM-DD bounds, inclusive; this month to date when left out. */

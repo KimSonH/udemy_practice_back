@@ -28,6 +28,26 @@ export class InstructorProfile {
   })
   paypalMeUrl: string | null;
 
+  /** Where the platform sends the instructor's share of QR sales. */
+  @Column({ name: 'bank_name', type: 'varchar', length: 100, nullable: true })
+  bankName: string | null;
+
+  @Column({
+    name: 'bank_account_number',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
+  bankAccountNumber: string | null;
+
+  @Column({
+    name: 'bank_account_name',
+    type: 'varchar',
+    length: 100,
+    nullable: true,
+  })
+  bankAccountName: string | null;
+
   @Column({ name: 'terms_accepted_at', type: 'timestamp', nullable: true })
   termsAcceptedAt: Date | null;
 

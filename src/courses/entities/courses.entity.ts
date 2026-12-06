@@ -128,6 +128,9 @@ export class Course {
    */
   public creatorName?: string | null;
 
+  /** Not a column: the instructor's PayPal.me link, on the public page. */
+  public creatorPaypalMeUrl?: string | null;
+
   /** Lessons of a video course, filled in only by list endpoints. */
   public lessonCount?: number;
 

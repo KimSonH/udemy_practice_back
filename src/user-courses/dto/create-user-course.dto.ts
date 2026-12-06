@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, IsString } from 'class-validator';
+import { IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class CreateUserCourseDto {
   @ApiProperty({ description: 'The unique identifier of the user' })
@@ -21,6 +21,10 @@ export class CreateUserCourseDto {
   @ApiProperty({ description: 'The from method of the order' })
   @IsString()
   orderBy: string;
+
+  @ApiProperty({ description: 'The price it sold at', required: false })
+  @IsOptional()
+  amount?: string | null;
 
   @ApiProperty({ description: 'The status of the order' })
   @IsString()

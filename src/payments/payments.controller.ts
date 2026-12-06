@@ -84,7 +84,11 @@ export class PaymentsController {
     @Req() req: RequestWithUser,
     @Body() dto: RequestPaypalCourseDto,
   ) {
-    return this.paymentsService.requestPaypalCourse(req.user.id, dto.courseId);
+    return this.paymentsService.requestPaypalCourse(
+      req.user.id,
+      dto.courseId,
+      dto.channel,
+    );
   }
 
   @Post('verify-session-success')

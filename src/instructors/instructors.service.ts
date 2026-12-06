@@ -2,7 +2,12 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CoursesService, toPublicCourse } from 'src/courses/courses.service';
-import { PAID_GATEWAYS, dateRange } from 'src/dashboard/dashboard.service';
+import {
+  PAID_GATEWAYS,
+  INSTRUCTOR_GATEWAYS,
+  PLATFORM_GATEWAYS,
+  dateRange,
+} from 'src/dashboard/dashboard.service';
 import { UserCourse } from 'src/user-courses/entities/user-course.entity';
 import { USER_STATUS_ACTIVE } from 'src/users/user-status';
 import { DEFAULT_PASSING_PERCENT } from 'src/test-attempts/exam-timing';
@@ -39,10 +44,13 @@ const earning = (price: number) => cents(price * INSTRUCTOR_SHARE);
 /** $2 is PAID_GATEWAYS in every query that uses it. */
 const PAID_SALE = `uc.status = 'completed' AND uc.order_by = ANY($2)`;
 
+/** What the order sold at; rows from before amounts were stored use today's price. */
+const SOLD_AT = `coalesce(uc.amount, c.price)`;
+
 /**
  * What an instructor sees about their own courses, and the page learners see
- * about them. Money is an estimate at each course's current list price, as in
- * the admin's creator revenue: orders do not store the amount paid.
+ * about them. Money uses the price each order sold at (older orders, stored
+ * before that, use the course's current price).
  */
 @Injectable()
 export class InstructorsService {
@@ -137,7 +145,12 @@ export class InstructorsService {
                   AND uc.updated_at >= now() - interval '30 days') AS sales30,
                 count(uc.id) FILTER (WHERE ${PAID_SALE}
                   AND uc.updated_at >= now() - interval '60 days'
-                  AND uc.updated_at < now() - interval '30 days') AS sales_prev30
+                  AND uc.updated_at < now() - interval '30 days') AS sales_prev30,
+                coalesce(sum(${SOLD_AT}) FILTER (WHERE ${PAID_SALE}
+                  AND uc.updated_at >= now() - interval '30 days'), 0) AS gross30,
+                coalesce(sum(${SOLD_AT}) FILTER (WHERE ${PAID_SALE}
+                  AND uc.updated_at >= now() - interval '60 days'
+                  AND uc.updated_at < now() - interval '30 days'), 0) AS gross_prev30
          FROM course c
          LEFT JOIN user_course uc ON uc.course_id = c.id AND uc.deleted_at IS NULL
          WHERE c.owner_user_id = $1
@@ -169,7 +182,7 @@ export class InstructorsService {
       ),
       this.userCourses.query(
         `SELECT to_char(date_trunc('month', uc.updated_at), 'YYYY-MM') AS month,
-                sum(c.price) AS gross
+                sum(${SOLD_AT}) AS gross
          FROM user_course uc JOIN course c ON c.id = uc.course_id
          WHERE c.owner_user_id = $1 AND ${PAID_SALE} AND uc.deleted_at IS NULL
            AND uc.updated_at >= date_trunc('month', now()) - interval '11 months'
@@ -206,8 +219,8 @@ export class InstructorsService {
         deleted: Boolean(r.deleted),
         students: Number(r.students),
         sales30,
-        earning30: cents(earning(price) * sales30),
-        earningPrev30: cents(earning(price) * Number(r.sales_prev30)),
+        earning30: earning(Number(r.gross30)),
+        earningPrev30: earning(Number(r.gross_prev30)),
         attempts30: attempts.get(Number(r.id))?.attempts ?? 0,
         passRate30: attempts.get(Number(r.id))?.passRate ?? null,
       };
@@ -250,7 +263,7 @@ export class InstructorsService {
     const { start, end } = dateRange(from, to);
     const rows = await this.userCourses.query(
       `SELECT uc.id, uc.updated_at AS date, uc.order_by AS gateway,
-              c.id AS course_id, c.name AS course_name, c.price
+              c.id AS course_id, c.name AS course_name, ${SOLD_AT} AS price
        FROM user_course uc JOIN course c ON c.id = uc.course_id
        WHERE c.owner_user_id = $1 AND ${PAID_SALE} AND uc.deleted_at IS NULL
          AND uc.updated_at >= $3::date AND uc.updated_at < $4::date + 1
@@ -277,6 +290,31 @@ export class InstructorsService {
       sales,
       totalRevenue: cents(sales.reduce((t, s) => t + s.price, 0)),
       totalEarning: cents(sales.reduce((t, s) => t + s.earning, 0)),
+      ...this.channels(sales),
+    };
+  }
+
+  /**
+   * QR money reaches the platform, which owes the instructor their share;
+   * PayPal money reaches the instructor, who owes the platform its share.
+   */
+  private channels(sales: { gateway: string; price: number }[]) {
+    const gross = (gateways: string[]) =>
+      cents(
+        sales
+          .filter((s) => gateways.includes(s.gateway))
+          .reduce((t, s) => t + s.price, 0),
+      );
+    const platformCollected = gross(PLATFORM_GATEWAYS);
+    const youCollected = gross(INSTRUCTOR_GATEWAYS);
+    const owedToYou = cents(platformCollected * INSTRUCTOR_SHARE);
+    const owedToPlatform = cents(youCollected * PLATFORM_SHARE);
+    return {
+      platformCollected,
+      youCollected,
+      owedToYou,
+      owedToPlatform,
+      net: cents(owedToYou - owedToPlatform),
     };
   }
 

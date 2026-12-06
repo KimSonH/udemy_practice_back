@@ -25,6 +25,7 @@ describe('payment security', () => {
       (deps.coursesService ?? {}) as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     const paypal = {
       createOrder: jest.fn().mockResolvedValue({

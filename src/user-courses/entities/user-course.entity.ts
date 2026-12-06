@@ -31,6 +31,16 @@ export class UserCourse {
   @Column({ name: 'order_by', nullable: true })
   public orderBy?: string;
 
+  /** The price it sold at (course currency); null on old free/admin rows. */
+  @Column({
+    name: 'amount',
+    type: 'numeric',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+  })
+  public amount?: string | null;
+
   @Column({ name: 'status', nullable: true })
   public status?: 'pending' | 'completed' | 'failed';
 

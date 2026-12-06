@@ -60,7 +60,7 @@ describe('InstructorsService', () => {
     expect(Object.keys(report.sales[0])).not.toContain('userId');
     expect(query.mock.calls[0][1]).toEqual([
       7,
-      ['paypal', 'sepay', 'vietqr'],
+      ['paypal', 'sepay', 'vietqr', 'sepay_bank', 'paypal_me'],
       '2026-11-01',
       '2026-11-30',
     ]);
@@ -76,6 +76,8 @@ describe('InstructorsService', () => {
           students: '3',
           sales30: '2',
           sales_prev30: '1',
+          gross30: '20.00',
+          gross_prev30: '10.00',
           deleted: false,
         },
         {
@@ -85,6 +87,8 @@ describe('InstructorsService', () => {
           students: '5',
           sales30: '0',
           sales_prev30: '0',
+          gross30: '0',
+          gross_prev30: '0',
           deleted: false,
         },
       ],

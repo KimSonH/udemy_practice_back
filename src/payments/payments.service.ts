@@ -24,6 +24,7 @@ import { SepayService } from './sepay.service';
 import { randomBytes } from 'crypto';
 import { SepayIPNDto } from './dto/ipn.dto';
 import { UsersService } from 'src/users/users.service';
+import { DataSource } from 'typeorm';
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -38,6 +39,7 @@ export class PaymentsService {
     private readonly coursesService: CoursesService,
     private readonly jwtService: JwtService,
     private readonly sepayService: SepayService,
+    private readonly dataSource: DataSource,
   ) {
     this.client = new Client({
       clientCredentialsAuthCredentials: {
@@ -116,6 +118,7 @@ export class PaymentsService {
           orderId: response.id,
           orderData: JSON.stringify(response),
           orderBy: 'paypal',
+          amount: String(course.price),
           status: 'pending',
         });
         return {
@@ -187,7 +190,11 @@ export class PaymentsService {
    * the signed-in user. Nothing returned here can complete it; an admin checks
    * the money arrived and approves the order in the admin site.
    */
-  async requestPaypalCourse(userId: number, courseId: number) {
+  async requestPaypalCourse(
+    userId: number,
+    courseId: number,
+    channel: 'qr' | 'paypal' = 'paypal',
+  ) {
     const course = await this.coursesService.getCourseById(courseId);
     if (!course || course.status !== 'active') {
       throw new BadRequestException('Course not found');
@@ -196,16 +203,35 @@ export class PaymentsService {
     if (existing?.status === 'completed') {
       throw new ConflictException('You already own this course');
     }
-    if (existing?.status === 'pending' && existing.orderBy === 'paypal') {
+    // A QR transfer reaches the platform. PayPal went to the instructor's own
+    // PayPal.me when they set one ('paypal_me': theirs to confirm), else to
+    // the platform's.
+    const orderBy =
+      channel === 'qr'
+        ? 'vietqr'
+        : (await this.instructorPaypalMe(course.ownerUserId))
+          ? 'paypal_me'
+          : 'paypal';
+    if (existing?.status === 'pending' && existing.orderBy === orderBy) {
       return { id: existing.id };
     }
     const created = await this.createUserCourseWithStatus({
       userId,
       courseId,
       status: 'pending',
-      orderBy: 'paypal',
+      orderBy,
     });
     return { id: created.id };
+  }
+
+  private async instructorPaypalMe(ownerUserId?: number | null) {
+    if (!ownerUserId) return null;
+    const [row] = await this.dataSource.query(
+      `SELECT paypal_me_url FROM instructor_profile
+       WHERE user_id = $1 AND status = 'approved'`,
+      [ownerUserId],
+    );
+    return (row?.paypal_me_url as string | null) ?? null;
   }
 
   async verifySessionSuccess(session: string) {
@@ -258,6 +284,7 @@ export class PaymentsService {
         orderData: orderData ?? null,
         orderId: orderId ?? null,
         orderBy,
+        amount: String(course.price),
         status,
       });
       return userCourse;

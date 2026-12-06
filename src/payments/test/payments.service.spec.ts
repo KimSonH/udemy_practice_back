@@ -1,3 +1,4 @@
+import { DataSource } from 'typeorm';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -25,6 +26,7 @@ describe('PaymentsService', () => {
         { provide: CoursesService, useValue: {} },
         { provide: JwtService, useValue: {} },
         { provide: SepayService, useValue: {} },
+        { provide: DataSource, useValue: {} },
       ],
     }).compile();
 

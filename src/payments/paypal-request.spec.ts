@@ -2,7 +2,11 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PaymentsService } from './payments.service';
 
 /** "I paid by PayPal" may only ever record a pending order. */
-function setup(order: unknown, course: unknown = { id: 5, status: 'active' }) {
+function setup(
+  order: unknown,
+  course: unknown = { id: 5, status: 'active', ownerUserId: 3 },
+  instructorLink: string | null = null,
+) {
   const userCourses = {
     findOrder: jest.fn().mockResolvedValue(order),
     create: jest.fn().mockResolvedValue({ id: 99 }),
@@ -16,6 +20,13 @@ function setup(order: unknown, course: unknown = { id: 5, status: 'active' }) {
     courses as never,
     {} as never,
     {} as never,
+    {
+      query: jest
+        .fn()
+        .mockResolvedValue(
+          instructorLink ? [{ paypal_me_url: instructorLink }] : [],
+        ),
+    } as never,
   );
   return { svc, userCourses };
 }
@@ -51,6 +62,22 @@ describe('PaymentsService.requestPaypalCourse', () => {
     const t = setup(null, { id: 5, status: 'inactive' });
     await expect(t.svc.requestPaypalCourse(7, 5)).rejects.toBeInstanceOf(
       BadRequestException,
+    );
+  });
+
+  it("tags an order paid to the instructor's own PayPal.me as theirs", async () => {
+    const t = setup(null, undefined, 'https://paypal.me/jane');
+    await t.svc.requestPaypalCourse(7, 5);
+    expect(t.userCourses.create).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: 'paypal_me' }),
+    );
+  });
+
+  it('keeps a QR fallback with the platform even when the instructor has PayPal.me', async () => {
+    const t = setup(null, undefined, 'https://paypal.me/jane');
+    await t.svc.requestPaypalCourse(7, 5, 'qr');
+    expect(t.userCourses.create).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: 'vietqr' }),
     );
   });
 
