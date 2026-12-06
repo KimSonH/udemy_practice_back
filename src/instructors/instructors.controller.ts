@@ -19,6 +19,8 @@ import { RequestWithUser } from 'src/authentication/requestWithUser.interface';
 import LocalFilesInterceptor from 'src/interceptors/localFiles.interceptor';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
 import { InstructorsService } from './instructors.service';
+import { InstructorGuard } from './instructor.guard';
+import { ApplyInstructorDto } from './dto/apply-instructor.dto';
 
 const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -34,8 +36,21 @@ export class InstructorMeController {
       'KPIs for the last 30 days, 12 months of earnings and per-course figures for the signed-in instructor',
   })
   @Get('overview')
+  @UseGuards(InstructorGuard)
   overview(@Req() req: RequestWithUser) {
     return this.instructorsService.overview(req.user.id);
+  }
+
+  @ApiOperation({ summary: 'Whether the signed-in user is an instructor' })
+  @Get('status')
+  status(@Req() req: RequestWithUser) {
+    return this.instructorsService.status(req.user.id);
+  }
+
+  @ApiOperation({ summary: 'Sign up as an instructor (approved at once)' })
+  @Post('apply')
+  apply(@Req() req: RequestWithUser, @Body() dto: ApplyInstructorDto) {
+    return this.instructorsService.apply(req.user.id, dto);
   }
 
   @ApiOperation({ summary: "The signed-in user's public profile fields" })
@@ -86,6 +101,7 @@ export class InstructorMeController {
       'Paid sales of the signed-in instructor between two dates (YYYY-MM-DD, inclusive; default this month)',
   })
   @Get('sales')
+  @UseGuards(InstructorGuard)
   sales(
     @Req() req: RequestWithUser,
     @Query('from') from?: string,

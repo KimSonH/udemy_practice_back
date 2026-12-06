@@ -30,6 +30,7 @@ import {
   PUBLIC_FILES_URL,
 } from 'src/gumroad/gumroad.service';
 import { CoursesService } from './courses.service';
+import { InstructorGuard } from 'src/instructors/instructor.guard';
 import {
   CreateMyCourseDto,
   MyVideoCourseDto,
@@ -49,7 +50,7 @@ import { VideoCourseDto } from './dto/create-video-course.dto';
 @ApiTags('My courses')
 @ApiBearerAuth()
 @Controller('me')
-@UseGuards(JwtAuthenticationGuard)
+@UseGuards(JwtAuthenticationGuard, InstructorGuard)
 export class CoursesMeController {
   constructor(
     private readonly coursesService: CoursesService,

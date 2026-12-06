@@ -82,4 +82,7 @@ export class User {
 
   /** Filled in by the admin listing; not stored. */
   public courseCount?: number;
+
+  /** Not a column: set on GET /authentication so the front can show instructor menus. */
+  isInstructor?: boolean;
 }

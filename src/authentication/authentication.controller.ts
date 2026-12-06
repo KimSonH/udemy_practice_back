@@ -22,6 +22,8 @@ import {
   ApiBody,
 } from '@nestjs/swagger';
 import { LoginDto } from './dto/login.dto';
+import { DataSource } from 'typeorm';
+import { InstructorProfile } from 'src/instructors/entities/instructor-profile.entity';
 import { User } from 'src/users/entities/user.entity';
 
 @ApiTags('Authentication')
@@ -30,6 +32,7 @@ export class AuthenticationController {
   constructor(
     private authenticationService: AuthenticationService,
     private usersService: UsersService,
+    private dataSource: DataSource,
   ) {}
 
   @ApiOperation({ summary: 'User registration' })
@@ -120,7 +123,11 @@ export class AuthenticationController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthenticationGuard)
   @Get()
-  authenticate(@Req() request: RequestWithUser) {
+  async authenticate(@Req() request: RequestWithUser) {
+    // Mutate the entity: spreading it would drop class-transformer's @Exclude.
+    request.user.isInstructor = await this.dataSource
+      .getRepository(InstructorProfile)
+      .exists({ where: { userId: request.user.id, status: 'approved' } });
     return request.user;
   }
 }

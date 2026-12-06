@@ -9,6 +9,8 @@ import { DEFAULT_PASSING_PERCENT } from 'src/test-attempts/exam-timing';
 import { User } from 'src/users/entities/user.entity';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
 import { ProfileLinks, cleanProfileLinks } from './profile-links';
+import { InstructorProfile } from './entities/instructor-profile.entity';
+import { ApplyInstructorDto } from './dto/apply-instructor.dto';
 
 /** The instructor's cut of each sale. */
 export const INSTRUCTOR_SHARE = 0.7;
@@ -32,7 +34,31 @@ export class InstructorsService {
     private readonly coursesService: CoursesService,
     @InjectRepository(User)
     private readonly users: Repository<User>,
+    @InjectRepository(InstructorProfile)
+    private readonly profiles: Repository<InstructorProfile>,
   ) {}
+
+  /** Signing up is approved at once; admin checks courses afterwards. */
+  async apply(userId: number, dto: ApplyInstructorDto) {
+    const existing = await this.profiles.findOneBy({ userId });
+    // A suspended instructor cannot re-apply their way back in.
+    if (existing?.status === 'suspended') return this.status(userId);
+    await this.profiles.save({
+      userId,
+      status: existing?.status ?? 'approved',
+      answers: dto.answers,
+      termsAcceptedAt: existing?.termsAcceptedAt ?? new Date(),
+    });
+    return this.status(userId);
+  }
+
+  async status(userId: number) {
+    const p = await this.profiles.findOneBy({ userId });
+    return {
+      isInstructor: p?.status === 'approved',
+      status: p?.status ?? null,
+    };
+  }
 
   async overview(userId: number) {
     const [courseRows, [totals], attemptRows, monthRows] = await Promise.all([

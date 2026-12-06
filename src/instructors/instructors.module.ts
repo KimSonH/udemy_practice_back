@@ -8,10 +8,15 @@ import {
   InstructorsController,
 } from './instructors.controller';
 import { InstructorsService } from './instructors.service';
+import { InstructorProfile } from './entities/instructor-profile.entity';
+import { InstructorGuard } from './instructor.guard';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([UserCourse, User]), CoursesModule],
+  imports: [
+    TypeOrmModule.forFeature([UserCourse, User, InstructorProfile]),
+    CoursesModule,
+  ],
   controllers: [InstructorMeController, InstructorsController],
-  providers: [InstructorsService],
+  providers: [InstructorsService, InstructorGuard],
 })
 export class InstructorsModule {}

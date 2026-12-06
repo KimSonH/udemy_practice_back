@@ -2,7 +2,11 @@ import { NotFoundException } from '@nestjs/common';
 import { InstructorsService } from './instructors.service';
 import { cleanProfileLinks } from './profile-links';
 
-function setup(results: unknown[][], activeCourses: unknown[] = []) {
+function setup(
+  results: unknown[][],
+  activeCourses: unknown[] = [],
+  profiles: Record<string, jest.Mock> = {},
+) {
   const query = jest.fn<Promise<unknown[]>, [string, unknown[]]>(
     async () => results.shift() ?? [],
   );
@@ -19,6 +23,7 @@ function setup(results: unknown[][], activeCourses: unknown[] = []) {
     { query } as never,
     courses as never,
     users as never,
+    profiles as never,
   );
   return { service, query, courses, users };
 }
