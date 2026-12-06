@@ -85,6 +85,11 @@ function resolveCourseTypeFilter(type: string | undefined): string | undefined {
  * reaches the page source is the paid video, free. Buyers get the URLs from
  * their own user-course endpoint.
  */
+/** Public search: the course name or its instructor's name. */
+const COURSE_OR_OWNER_MATCHES = `(course.name ILIKE :search OR EXISTS (
+  SELECT 1 FROM "user" ow WHERE ow.id = course.owner_user_id
+    AND concat_ws(' ', ow.first_name, ow.last_name) ILIKE :search))`;
+
 export function toPublicCourse(course: Course): Course {
   // Same for a paid practice course's questions: they carry the answers.
   // The count stays for the page; the free test page still needs them all.
@@ -762,9 +767,7 @@ export class CoursesService {
         .andWhere(
           new Brackets((qb) => {
             if (search) {
-              qb.andWhere('course.name ILIKE :search', {
-                search: `%${search}%`,
-              });
+              qb.andWhere(COURSE_OR_OWNER_MATCHES, { search: `%${search}%` });
             }
             if (courseType) {
               qb.andWhere('course.type = :type', { type: courseType });
@@ -833,9 +836,7 @@ export class CoursesService {
         .andWhere(
           new Brackets((qb) => {
             if (search) {
-              qb.andWhere('course.name ILIKE :search', {
-                search: `%${search}%`,
-              });
+              qb.andWhere(COURSE_OR_OWNER_MATCHES, { search: `%${search}%` });
             }
             if (courseType) {
               qb.andWhere('course.type = :type', { type: courseType });

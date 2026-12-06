@@ -132,6 +132,17 @@ export class InstructorsController {
     return { instructor: INSTRUCTOR_SHARE, platform: PLATFORM_SHARE };
   }
 
+  @ApiOperation({
+    summary:
+      'Approved instructors with a course on sale, matched by name or headline',
+  })
+  @Get()
+  directory(@Query('search') search?: string) {
+    return this.instructorsService.directory(
+      typeof search === 'string' ? search.slice(0, 100) : undefined,
+    );
+  }
+
   @ApiOperation({ summary: "An instructor's public page and courses on sale" })
   @Get(':id')
   profile(@Param('id', ParseIntPipe) id: number) {
