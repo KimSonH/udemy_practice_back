@@ -9,11 +9,11 @@ export class UpdateInstructorProfileDto {
   headline?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Plain text, blank lines between paragraphs',
+    description: 'HTML from the editor (4000 characters of text plus markup)',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(4000)
+  @MaxLength(20000)
   bio?: string | null;
 
   @ApiPropertyOptional({
