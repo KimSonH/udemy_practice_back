@@ -1402,7 +1402,21 @@ export class CoursesService {
       publishedAt: published
         ? (course.publishedAt ?? new Date())
         : course.publishedAt,
+      // Republishing after an admin took it down: the reason is answered, and
+      // the admin gets the course back in the review queue.
+      ...(published && course.unpublishedReason
+        ? { unpublishedReason: null, reviewedAt: null }
+        : {}),
     });
+  }
+
+  /** Admin takes a course off the public site and tells the instructor why. */
+  async adminUnpublish(id: number, reason: string) {
+    const result = await this.coursesRepository.update(id, {
+      status: 'inactive',
+      unpublishedReason: reason.trim(),
+    });
+    if (!result.affected) throw new NotFoundException('Course not found');
   }
 
   /**
@@ -1500,7 +1514,8 @@ export class CoursesService {
       });
       return this.coursesRepository.update(
         courses.map((course) => course.id),
-        { status },
+        // An admin putting a course back up withdraws their reason too.
+        status === 'active' ? { status, unpublishedReason: null } : { status },
       );
     } catch (error) {
       this.logger.error(`Error updating many status: ${error.message}`);

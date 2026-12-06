@@ -1,5 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
-import { InstructorsService } from './instructors.service';
+import { Course } from 'src/courses/entities/courses.entity';
+import { InstructorProfile } from './entities/instructor-profile.entity';
+import { InstructorsService, SUSPENDED_REASON } from './instructors.service';
 import { cleanProfileLinks } from './profile-links';
 
 function setup(
@@ -155,5 +157,54 @@ describe('cleanProfileLinks', () => {
     ).toThrow();
     expect(() => cleanProfileLinks({ x: 'https://notx.com/me' })).toThrow();
     expect(() => cleanProfileLinks({ github: 'nope' })).toThrow();
+  });
+});
+
+describe('InstructorsService.setStatus', () => {
+  const run = (affected: number) => {
+    const update = jest.fn(async () => ({ affected }));
+    const profiles = {
+      manager: {
+        transaction: jest.fn(async (fn: (m: unknown) => unknown) =>
+          fn({ update }),
+        ),
+      },
+      findOneBy: jest.fn(async () => ({ status: 'suspended' })),
+    };
+    const { service } = setup([], [], profiles as never);
+    return { service, update };
+  };
+
+  it('suspending takes down only the live courses, marked as such', async () => {
+    const { service, update } = run(1);
+    await service.setStatus(7, 'suspended');
+    expect(update).toHaveBeenCalledWith(
+      InstructorProfile,
+      { userId: 7 },
+      { status: 'suspended' },
+    );
+    expect(update).toHaveBeenCalledWith(
+      Course,
+      { ownerUserId: 7, status: 'active' },
+      { status: 'inactive', unpublishedReason: SUSPENDED_REASON },
+    );
+  });
+
+  it('reinstating puts back only the courses the suspension took down', async () => {
+    const { service, update } = run(1);
+    await service.setStatus(7, 'approved');
+    expect(update).toHaveBeenCalledWith(
+      Course,
+      { ownerUserId: 7, unpublishedReason: SUSPENDED_REASON },
+      { status: 'active', unpublishedReason: null },
+    );
+  });
+
+  it('404s for a user who never signed up to teach', async () => {
+    const { service, update } = run(0);
+    await expect(service.setStatus(7, 'suspended')).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(update).toHaveBeenCalledTimes(1);
   });
 });

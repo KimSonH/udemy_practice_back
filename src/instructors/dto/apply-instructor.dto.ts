@@ -30,3 +30,10 @@ export class ApplyInstructorDto {
   @Equals(true, { message: 'You must accept the instructor terms' })
   acceptTerms: boolean;
 }
+
+/** Admin: suspend an instructor, or reinstate them. */
+export class SetInstructorStatusDto {
+  @ApiProperty({ enum: ['approved', 'suspended'] })
+  @IsIn(['approved', 'suspended'])
+  status: 'approved' | 'suspended';
+}

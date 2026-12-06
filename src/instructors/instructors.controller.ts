@@ -15,12 +15,16 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import JwtAuthenticationGuard from 'src/authentication/guard/jwt-authentication.guard';
+import JwtAdminAuthenticationGuard from 'src/authentication/guard/jwt-admin-authentication.guard';
 import { RequestWithUser } from 'src/authentication/requestWithUser.interface';
 import LocalFilesInterceptor from 'src/interceptors/localFiles.interceptor';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
 import { InstructorsService } from './instructors.service';
 import { InstructorGuard } from './instructor.guard';
-import { ApplyInstructorDto } from './dto/apply-instructor.dto';
+import {
+  ApplyInstructorDto,
+  SetInstructorStatusDto,
+} from './dto/apply-instructor.dto';
 
 const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -120,5 +124,31 @@ export class InstructorsController {
   @Get(':id')
   profile(@Param('id', ParseIntPipe) id: number) {
     return this.instructorsService.profile(id);
+  }
+}
+
+@ApiTags('Admin Instructors')
+@ApiBearerAuth()
+@Controller('admin/instructors')
+@UseGuards(JwtAdminAuthenticationGuard)
+export class InstructorsAdminController {
+  constructor(private readonly instructorsService: InstructorsService) {}
+
+  @ApiOperation({ summary: 'Every instructor with course counts' })
+  @Get()
+  list() {
+    return this.instructorsService.adminList();
+  }
+
+  @ApiOperation({
+    summary:
+      'Suspend (hides all their live courses) or reinstate (puts those back)',
+  })
+  @Put(':userId/status')
+  setStatus(
+    @Param('userId', ParseIntPipe) userId: number,
+    @Body() body: SetInstructorStatusDto,
+  ) {
+    return this.instructorsService.setStatus(userId, body.status);
   }
 }

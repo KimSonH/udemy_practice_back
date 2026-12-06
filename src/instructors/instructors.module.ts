@@ -5,6 +5,7 @@ import { UserCourse } from 'src/user-courses/entities/user-course.entity';
 import { User } from 'src/users/entities/user.entity';
 import {
   InstructorMeController,
+  InstructorsAdminController,
   InstructorsController,
 } from './instructors.controller';
 import { InstructorsService } from './instructors.service';
@@ -16,7 +17,11 @@ import { InstructorGuard } from './instructor.guard';
     TypeOrmModule.forFeature([UserCourse, User, InstructorProfile]),
     CoursesModule,
   ],
-  controllers: [InstructorMeController, InstructorsController],
+  controllers: [
+    InstructorMeController,
+    InstructorsController,
+    InstructorsAdminController,
+  ],
   providers: [InstructorsService, InstructorGuard],
 })
 export class InstructorsModule {}

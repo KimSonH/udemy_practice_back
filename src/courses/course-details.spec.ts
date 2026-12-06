@@ -100,3 +100,40 @@ describe('course category', () => {
     expect(errors(UpdateCourseDetailsDto, {})).toEqual([]);
   });
 });
+
+describe('CoursesService publish after an admin unpublish', () => {
+  const setup = (saved: object) => {
+    const update = jest.fn(async () => ({ affected: 1 }));
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.assign(service, {
+      coursesRepository: {
+        update,
+        findOneByOrFail: jest.fn(async () => saved),
+      },
+    });
+    return { service, update };
+  };
+
+  it('admin unpublish stores the reason', async () => {
+    const { service, update } = setup({});
+    await service.adminUnpublish(4, '  Misleading title ');
+    expect(update).toHaveBeenCalledWith(4, {
+      status: 'inactive',
+      unpublishedReason: 'Misleading title',
+    });
+  });
+
+  it('republishing clears the reason and re-queues the course for review', async () => {
+    const { service, update } = setup({
+      publishedAt: null,
+      unpublishedReason: 'Misleading title',
+    });
+    await service.setPublished(4, true);
+    expect(update).toHaveBeenCalledWith(4, {
+      status: 'active',
+      publishedAt: expect.any(Date),
+      unpublishedReason: null,
+      reviewedAt: null,
+    });
+  });
+});

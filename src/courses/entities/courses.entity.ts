@@ -104,6 +104,10 @@ export class Course {
   @Column({ name: 'published_at', type: 'timestamp', nullable: true })
   public publishedAt?: Date | null;
 
+  /** Why an admin unpublished it, shown to the instructor; null otherwise. */
+  @Column({ name: 'unpublished_reason', type: 'text', nullable: true })
+  public unpublishedReason?: string | null;
+
   /**
    * The learner who created the course; null for admin courses. An id rather
    * than a relation, so a course response can never drag the user row along.

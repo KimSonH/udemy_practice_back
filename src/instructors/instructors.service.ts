@@ -9,8 +9,18 @@ import { DEFAULT_PASSING_PERCENT } from 'src/test-attempts/exam-timing';
 import { User } from 'src/users/entities/user.entity';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
 import { ProfileLinks, cleanProfileLinks } from './profile-links';
-import { InstructorProfile } from './entities/instructor-profile.entity';
+import { Course } from 'src/courses/entities/courses.entity';
+import {
+  InstructorProfile,
+  InstructorStatus,
+} from './entities/instructor-profile.entity';
 import { ApplyInstructorDto } from './dto/apply-instructor.dto';
+
+/**
+ * Marks the courses a suspension took down, so reinstating puts back exactly
+ * those and not ones the instructor or an admin had unpublished.
+ */
+export const SUSPENDED_REASON = 'The instructor account is suspended.';
 
 /** The instructor's cut of each sale. */
 export const INSTRUCTOR_SHARE = 0.7;
@@ -37,6 +47,55 @@ export class InstructorsService {
     @InjectRepository(InstructorProfile)
     private readonly profiles: Repository<InstructorProfile>,
   ) {}
+
+  /** Admin list: every instructor with their course counts, newest first. */
+  async adminList() {
+    const rows: {
+      userId: number;
+      name: string;
+      email: string;
+      status: InstructorStatus;
+      createdAt: Date;
+      courses: string;
+      live: string;
+    }[] = await this.profiles.query(
+      `SELECT p.user_id AS "userId", p.status, p.created_at AS "createdAt",
+              trim(u.first_name || ' ' || u.last_name) AS name, u.email,
+              count(c.id) AS courses,
+              count(c.id) FILTER (WHERE c.status = 'active') AS live
+       FROM instructor_profile p
+       JOIN "user" u ON u.id = p.user_id
+       LEFT JOIN course c ON c.owner_user_id = p.user_id AND c.deleted_at IS NULL
+       GROUP BY p.user_id, u.id
+       ORDER BY p.created_at DESC`,
+    );
+    return rows.map((r) => ({ ...r, courses: +r.courses, live: +r.live }));
+  }
+
+  /**
+   * Suspending takes every live course of the instructor off the site (and
+   * InstructorGuard locks them out); reinstating puts those courses back.
+   */
+  async setStatus(userId: number, status: InstructorStatus) {
+    await this.profiles.manager.transaction(async (m) => {
+      const res = await m.update(InstructorProfile, { userId }, { status });
+      if (!res.affected) throw new NotFoundException('Instructor not found');
+      if (status === 'suspended') {
+        await m.update(
+          Course,
+          { ownerUserId: userId, status: 'active' },
+          { status: 'inactive', unpublishedReason: SUSPENDED_REASON },
+        );
+      } else {
+        await m.update(
+          Course,
+          { ownerUserId: userId, unpublishedReason: SUSPENDED_REASON },
+          { status: 'active', unpublishedReason: null },
+        );
+      }
+    });
+    return this.status(userId);
+  }
 
   /** Signing up is approved at once; admin checks courses afterwards. */
   async apply(userId: number, dto: ApplyInstructorDto) {
