@@ -1021,7 +1021,8 @@ export class CoursesService {
     if (course.ownerUserId) {
       const [owner] = await this.dataSource.query(
         `SELECT concat_ws(' ', u.first_name, u.last_name) AS name,
-                p.paypal_me_url AS paypal
+                p.paypal_me_url AS paypal,
+                u.email
          FROM "user" u
          LEFT JOIN instructor_profile p ON p.user_id = u.id AND p.status = 'approved'
          WHERE u.id = $1 AND u.deleted_at IS NULL`,
@@ -1030,6 +1031,10 @@ export class CoursesService {
       course.creatorName = owner?.name?.trim() || null;
       // Buyers pay PayPal straight to the instructor when they set a link.
       course.creatorPaypalMeUrl = owner?.paypal ?? null;
+      // ponytail: emailjs sends from the browser, so the instructor's address
+      // ships with the course; only when they take PayPal.me orders.
+      // A server-side mailer would keep it private.
+      course.creatorEmail = owner?.paypal ? owner.email : null;
     }
     return course;
   }

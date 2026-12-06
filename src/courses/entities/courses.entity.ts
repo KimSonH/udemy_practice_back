@@ -131,6 +131,9 @@ export class Course {
   /** Not a column: the instructor's PayPal.me link, on the public page. */
   public creatorPaypalMeUrl?: string | null;
 
+  /** Not a column: where PayPal.me order notices go; set only with that link. */
+  public creatorEmail?: string | null;
+
   /** Lessons of a video course, filled in only by list endpoints. */
   public lessonCount?: number;
 
