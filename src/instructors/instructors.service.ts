@@ -319,6 +319,36 @@ export class InstructorsService {
   }
 
   /**
+   * Public directory: approved instructors with a course on sale, by name or
+   * headline. No email.
+   */
+  async directory(search?: string) {
+    const rows: {
+      id: number;
+      name: string;
+      headline: string | null;
+      avatarUrl: string | null;
+      courses: string;
+    }[] = await this.profiles.query(
+      `SELECT u.id, trim(concat_ws(' ', u.first_name, u.last_name)) AS name,
+              u.headline, u.avatar_url AS "avatarUrl", count(c.id) AS courses
+       FROM instructor_profile p
+       JOIN "user" u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.status = $1
+       JOIN course c ON c.owner_user_id = u.id AND c.status = 'active' AND c.deleted_at IS NULL
+       WHERE p.status = 'approved'
+         AND ($2::text IS NULL
+              OR concat_ws(' ', u.first_name, u.last_name) ILIKE $2
+              OR u.headline ILIKE $2)
+       GROUP BY u.id
+       ORDER BY count(c.id) DESC, u.id
+       LIMIT 100`,
+      [USER_STATUS_ACTIVE, search?.trim() ? `%${search.trim()}%` : null],
+    );
+    // ponytail: first 100 only; add paging when there are more instructors.
+    return rows.map((r) => ({ ...r, courses: +r.courses }));
+  }
+
+  /**
    * The public page. Only someone with a course on sale has one, so an id
    * cannot be used to look up whether any account exists. No email.
    */
