@@ -131,6 +131,9 @@ export class Course {
   /** Not a column: the instructor's PayPal.me link, on the public page. */
   public creatorPaypalMeUrl?: string | null;
 
+  /** Whether the owner has a public instructor page to link to. */
+  public creatorProfilePublic?: boolean;
+
   /** Not a column: where PayPal.me order notices go; set only with that link. */
   public creatorEmail?: string | null;
 

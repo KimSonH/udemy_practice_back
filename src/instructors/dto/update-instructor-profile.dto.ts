@@ -1,5 +1,11 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class UpdateInstructorProfileDto {
   @ApiPropertyOptional({ example: 'Cloud Architect · AWS SA Professional' })
@@ -25,4 +31,9 @@ export class UpdateInstructorProfileDto {
   @IsOptional()
   @IsObject()
   links?: Record<string, string> | null;
+
+  @ApiPropertyOptional({ description: 'Show the public instructor page' })
+  @IsOptional()
+  @IsBoolean()
+  isPublic?: boolean;
 }

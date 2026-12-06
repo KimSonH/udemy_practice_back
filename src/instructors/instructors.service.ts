@@ -319,8 +319,8 @@ export class InstructorsService {
   }
 
   /**
-   * Public directory: approved instructors with a course on sale, by name or
-   * headline. No email.
+   * Public directory: approved instructors who made their page public, by
+   * name or headline. No email.
    */
   async directory(search?: string) {
     const rows: {
@@ -334,8 +334,8 @@ export class InstructorsService {
               u.headline, u.avatar_url AS "avatarUrl", count(c.id) AS courses
        FROM instructor_profile p
        JOIN "user" u ON u.id = p.user_id AND u.deleted_at IS NULL AND u.status = $1
-       JOIN course c ON c.owner_user_id = u.id AND c.status = 'active' AND c.deleted_at IS NULL
-       WHERE p.status = 'approved'
+       LEFT JOIN course c ON c.owner_user_id = u.id AND c.status = 'active' AND c.deleted_at IS NULL
+       WHERE p.status = 'approved' AND u.profile_public
          AND ($2::text IS NULL
               OR concat_ws(' ', u.first_name, u.last_name) ILIKE $2
               OR u.headline ILIKE $2)
@@ -349,18 +349,22 @@ export class InstructorsService {
   }
 
   /**
-   * The public page. Only someone with a course on sale has one, so an id
-   * cannot be used to look up whether any account exists. No email.
+   * The public page. Only an approved instructor who made it public has one,
+   * so an id cannot be used to look up whether any account exists. It may
+   * list no courses yet. No email.
    */
   async profile(id: number) {
     const [user] = await this.userCourses.query(
       `SELECT id, concat_ws(' ', first_name, last_name) AS name, created_at,
               headline, bio, avatar_url, profile_links
-       FROM "user" WHERE id = $1 AND deleted_at IS NULL AND status = $2`,
+       FROM "user" u
+       WHERE id = $1 AND deleted_at IS NULL AND status = $2 AND profile_public
+         AND EXISTS (SELECT 1 FROM instructor_profile p
+                     WHERE p.user_id = u.id AND p.status = 'approved')`,
       [id, USER_STATUS_ACTIVE],
     );
-    const courses = user ? await this.coursesService.findActiveByOwner(id) : [];
-    if (!courses.length) throw new NotFoundException('Instructor not found');
+    if (!user) throw new NotFoundException('Instructor not found');
+    const courses = await this.coursesService.findActiveByOwner(id);
 
     const [{ students }] = await this.userCourses.query(
       `SELECT count(DISTINCT uc.user_id) AS students
@@ -392,6 +396,7 @@ export class InstructorsService {
       bio: user.bio ?? null,
       avatarUrl: user.avatarUrl ?? null,
       links: user.profileLinks ?? {},
+      isPublic: user.profilePublic,
     };
   }
 
@@ -409,6 +414,7 @@ export class InstructorsService {
     }
     if (dto.links !== undefined)
       patch.profileLinks = cleanProfileLinks(dto.links);
+    if (dto.isPublic !== undefined) patch.profilePublic = dto.isPublic;
     if (Object.keys(patch).length) await this.users.update(userId, patch);
     return this.myProfile(userId);
   }

@@ -1023,13 +1023,16 @@ export class CoursesService {
       const [owner] = await this.dataSource.query(
         `SELECT concat_ws(' ', u.first_name, u.last_name) AS name,
                 p.paypal_me_url AS paypal,
-                u.email
+                u.email,
+                (u.profile_public AND p.user_id IS NOT NULL) AS "profilePublic"
          FROM "user" u
          LEFT JOIN instructor_profile p ON p.user_id = u.id AND p.status = 'approved'
          WHERE u.id = $1 AND u.deleted_at IS NULL`,
         [course.ownerUserId],
       );
       course.creatorName = owner?.name?.trim() || null;
+      // Link "Created by" to the instructor page only when it exists.
+      course.creatorProfilePublic = Boolean(owner?.profilePublic);
       // Buyers pay PayPal straight to the instructor when they set a link.
       course.creatorPaypalMeUrl = owner?.paypal ?? null;
       // ponytail: emailjs sends from the browser, so the instructor's address

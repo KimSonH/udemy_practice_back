@@ -111,16 +111,29 @@ describe('InstructorsService', () => {
     expect(o.months.every((m) => m.earning === 0)).toBe(true);
   });
 
-  it('has no public page for an account with nothing on sale', async () => {
-    const { service } = setup(
-      [[{ id: 7, name: 'Minh Tran', created_at: new Date() }]],
+  it('shows a public page with no courses yet, and none when private', async () => {
+    const { service, query } = setup(
+      [
+        [{ id: 7, name: 'Minh Tran ', created_at: new Date() }],
+        [{ students: '0' }],
+      ],
       [],
     );
-    await expect(service.profile(7)).rejects.toThrow(NotFoundException);
+    const page = await service.profile(7);
+    expect(page).toMatchObject({ name: 'Minh Tran', courses: [], students: 0 });
+    // Private pages and unapproved instructors never match the user lookup.
+    expect(query.mock.calls[0][0]).toContain('profile_public');
+    expect(query.mock.calls[0][0]).toContain("p.status = 'approved'");
 
-    const missing = setup([[]]);
-    await expect(missing.service.profile(8)).rejects.toThrow(NotFoundException);
-    expect(missing.courses.findActiveByOwner).not.toHaveBeenCalled();
+    const hidden = setup([[]]);
+    await expect(hidden.service.profile(8)).rejects.toThrow(NotFoundException);
+    expect(hidden.courses.findActiveByOwner).not.toHaveBeenCalled();
+  });
+
+  it('saves the public switch', async () => {
+    const { service, users } = setup([]);
+    await service.updateProfile(7, { isPublic: true });
+    expect(users.update).toHaveBeenCalledWith(7, { profilePublic: true });
   });
 
   it('saves only what was sent, blanks as null, tidy paragraphs', async () => {
