@@ -412,6 +412,7 @@ export class PaymentOrdersService {
         courseId: order.productRef,
         orderBy: 'sepay_bank',
         orderId: order.code,
+        amount: order.amountUsd,
         status: 'completed',
       });
     }

@@ -11,6 +11,7 @@ import { TrimSearchPipe } from './common/trim-search.pipe';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'path';
+import { flattenValidationErrors } from './common/validation-errors';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -18,13 +19,8 @@ async function bootstrap() {
   app.useGlobalPipes(
     new TrimSearchPipe(),
     new ValidationPipe({
-      exceptionFactory: (errors) => {
-        const result = errors.map((error) => ({
-          field: error.property,
-          message: error.constraints[Object.keys(error.constraints).join(', ')],
-        }));
-        return new BadRequestException(result);
-      },
+      exceptionFactory: (errors) =>
+        new BadRequestException(flattenValidationErrors(errors)),
       stopAtFirstError: true,
     }),
   );

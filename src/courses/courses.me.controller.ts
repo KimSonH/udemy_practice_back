@@ -31,7 +31,14 @@ import {
 } from 'src/gumroad/gumroad.service';
 import { CoursesService } from './courses.service';
 import {
+  CreateDraftCourseDto,
+  UpdateCourseDetailsDto,
+} from './dto/course-details.dto';
+import { publishChecklist } from './publish-checklist';
+import { InstructorGuard } from 'src/instructors/instructor.guard';
+import {
   CreateMyCourseDto,
+  CurriculumDto,
   MyVideoCourseDto,
   UpdateMyCourseDto,
 } from './dto/my-course.dto';
@@ -49,7 +56,7 @@ import { VideoCourseDto } from './dto/create-video-course.dto';
 @ApiTags('My courses')
 @ApiBearerAuth()
 @Controller('me')
-@UseGuards(JwtAuthenticationGuard)
+@UseGuards(JwtAuthenticationGuard, InstructorGuard)
 export class CoursesMeController {
   constructor(
     private readonly coursesService: CoursesService,
@@ -85,7 +92,7 @@ export class CoursesMeController {
 
   @Post('courses')
   async create(@Req() req: RequestWithUser, @Body() dto: CreateMyCourseDto) {
-    return this.coursesService.createCourse(practice(dto), req.user.id);
+    return this.coursesService.createCourse(practice(dto, true), req.user.id);
   }
 
   @Post('courses/video')
@@ -93,7 +100,7 @@ export class CoursesMeController {
     @Req() req: RequestWithUser,
     @Body() dto: MyVideoCourseDto,
   ) {
-    const data = video(dto);
+    const data = video(dto, true);
     await this.gumroadService.assertUploadsOwnedBy(
       req.user.id,
       lessonUrls(data),
@@ -120,6 +127,94 @@ export class CoursesMeController {
     );
     await this.gumroadService.assertNotRetired(lessonUrls(data));
     return this.changed(id, this.coursesService.updateVideoCourse(id, data));
+  }
+
+  // ---- step-by-step editor (Udemy-style manage page)
+
+  @Post('courses/draft')
+  createDraft(@Req() req: RequestWithUser, @Body() dto: CreateDraftCourseDto) {
+    return this.coursesService.createDraft(dto, req.user.id);
+  }
+
+  @Patch('courses/:id/details')
+  async updateDetails(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateCourseDetailsDto,
+  ) {
+    await this.coursesService.assertOwnedBy(id, req.user.id);
+    assertUploadedThumbnail(dto.thumbnailImageUrl);
+    return this.changed(id, this.coursesService.updateDetails(id, dto));
+  }
+
+  /** Only the sections and lectures; the rest of the course is kept. */
+  @Put('courses/:id/curriculum')
+  async updateCurriculum(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CurriculumDto,
+  ) {
+    await this.coursesService.assertOwnedBy(id, req.user.id);
+    const current = await this.coursesService.getCourseById(id);
+    if (!current.courseSessions?.length) {
+      throw new BadRequestException('This is not a video course');
+    }
+    const data = video({
+      name: current.name,
+      description: current.description,
+      content: current.content ?? '',
+      price: current.price,
+      type: current.type,
+      thumbnailImageUrl: current.thumbnailImageUrl,
+      courseSessions: dto.courseSessions,
+    } as MyVideoCourseDto);
+    await this.gumroadService.assertUploadsOwnedBy(
+      req.user.id,
+      lessonUrls(data),
+      lessonUrls(current),
+    );
+    await this.gumroadService.assertNotRetired(lessonUrls(data));
+    return this.changed(id, this.coursesService.updateVideoCourse(id, data));
+  }
+
+  @Get('courses/:id/checklist')
+  async checklist(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    await this.coursesService.assertOwnedBy(id, req.user.id);
+    return publishChecklist(await this.coursesService.getForChecklist(id));
+  }
+
+  @Post('courses/:id/publish')
+  async publish(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    await this.coursesService.assertOwnedBy(id, req.user.id);
+    const missing = publishChecklist(
+      await this.coursesService.getForChecklist(id),
+    ).filter((i) => !i.done);
+    if (missing.length) {
+      throw new BadRequestException(
+        missing.map((i) => ({
+          field: i.key,
+          message: `${i.section}: ${i.key}`,
+        })),
+      );
+    }
+    await this.changed(id, this.coursesService.setPublished(id, true));
+    return { status: 'active' };
+  }
+
+  @Post('courses/:id/unpublish')
+  async unpublish(
+    @Req() req: RequestWithUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    await this.coursesService.assertOwnedBy(id, req.user.id);
+    await this.coursesService.setPublished(id, false);
+    return { status: 'inactive' };
   }
 
   @Put('courses/:id')
@@ -282,18 +377,29 @@ function assertUploadedVideos(dto: MyVideoCourseDto) {
   }
 }
 
-function practice(dto: CreateMyCourseDto | UpdateMyCourseDto) {
+/**
+ * Status is never taken from these forms: a new course starts hidden and only
+ * POST courses/:id/publish (which runs the checklist) makes it public.
+ * Undefined on update leaves the stored status as it is.
+ */
+function practice(dto: CreateMyCourseDto | UpdateMyCourseDto, isNew = false) {
   assertUploadedThumbnail(dto.thumbnailImageUrl);
   return {
     ...dto,
+    status: isNew ? 'inactive' : undefined,
     creationMode: 'manual',
     organizationId: undefined,
     udemyQuestionBanks: undefined,
   } as CreateCourseDto;
 }
 
-function video(dto: MyVideoCourseDto) {
+function video(dto: MyVideoCourseDto, isNew = false) {
   assertUploadedThumbnail(dto.thumbnailImageUrl);
   assertUploadedVideos(dto);
-  return { ...dto, organizationId: undefined, id: undefined } as VideoCourseDto;
+  return {
+    ...dto,
+    status: isNew ? 'inactive' : undefined,
+    organizationId: undefined,
+    id: undefined,
+  } as VideoCourseDto;
 }

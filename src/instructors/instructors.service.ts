@@ -2,16 +2,41 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { CoursesService, toPublicCourse } from 'src/courses/courses.service';
-import { PAID_GATEWAYS, dateRange } from 'src/dashboard/dashboard.service';
+import {
+  PAID_GATEWAYS,
+  INSTRUCTOR_GATEWAYS,
+  PLATFORM_GATEWAYS,
+  dateRange,
+} from 'src/dashboard/dashboard.service';
 import { UserCourse } from 'src/user-courses/entities/user-course.entity';
 import { USER_STATUS_ACTIVE } from 'src/users/user-status';
 import { DEFAULT_PASSING_PERCENT } from 'src/test-attempts/exam-timing';
 import { User } from 'src/users/entities/user.entity';
 import { UpdateInstructorProfileDto } from './dto/update-instructor-profile.dto';
 import { ProfileLinks, cleanProfileLinks } from './profile-links';
+import { Course } from 'src/courses/entities/courses.entity';
+import {
+  InstructorProfile,
+  InstructorStatus,
+} from './entities/instructor-profile.entity';
+import { ApplyInstructorDto } from './dto/apply-instructor.dto';
+
+/**
+ * Marks the courses a suspension took down, so reinstating puts back exactly
+ * those and not ones the instructor or an admin had unpublished.
+ */
+export const SUSPENDED_REASON = 'The instructor account is suspended.';
+
+/**
+ * The platform's cut of every sale, on both channels: of QR money the
+ * platform holds it keeps this much, and of PayPal money the instructor holds
+ * they owe it this much. The single place to change the split; the front
+ * reads it from GET /instructors/revenue-share.
+ */
+export const PLATFORM_SHARE = 0.3;
 
 /** The instructor's cut of each sale. */
-export const INSTRUCTOR_SHARE = 0.7;
+export const INSTRUCTOR_SHARE = 1 - PLATFORM_SHARE;
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const earning = (price: number) => cents(price * INSTRUCTOR_SHARE);
@@ -19,10 +44,13 @@ const earning = (price: number) => cents(price * INSTRUCTOR_SHARE);
 /** $2 is PAID_GATEWAYS in every query that uses it. */
 const PAID_SALE = `uc.status = 'completed' AND uc.order_by = ANY($2)`;
 
+/** What the order sold at; rows from before amounts were stored use today's price. */
+const SOLD_AT = `coalesce(uc.amount, c.price)`;
+
 /**
  * What an instructor sees about their own courses, and the page learners see
- * about them. Money is an estimate at each course's current list price, as in
- * the admin's creator revenue: orders do not store the amount paid.
+ * about them. Money uses the price each order sold at (older orders, stored
+ * before that, use the course's current price).
  */
 @Injectable()
 export class InstructorsService {
@@ -32,7 +60,80 @@ export class InstructorsService {
     private readonly coursesService: CoursesService,
     @InjectRepository(User)
     private readonly users: Repository<User>,
+    @InjectRepository(InstructorProfile)
+    private readonly profiles: Repository<InstructorProfile>,
   ) {}
+
+  /** Admin list: every instructor with their course counts, newest first. */
+  async adminList() {
+    const rows: {
+      userId: number;
+      name: string;
+      email: string;
+      status: InstructorStatus;
+      createdAt: Date;
+      courses: string;
+      live: string;
+    }[] = await this.profiles.query(
+      `SELECT p.user_id AS "userId", p.status, p.created_at AS "createdAt",
+              trim(u.first_name || ' ' || u.last_name) AS name, u.email,
+              count(c.id) AS courses,
+              count(c.id) FILTER (WHERE c.status = 'active') AS live
+       FROM instructor_profile p
+       JOIN "user" u ON u.id = p.user_id
+       LEFT JOIN course c ON c.owner_user_id = p.user_id AND c.deleted_at IS NULL
+       GROUP BY p.user_id, u.id
+       ORDER BY p.created_at DESC`,
+    );
+    return rows.map((r) => ({ ...r, courses: +r.courses, live: +r.live }));
+  }
+
+  /**
+   * Suspending takes every live course of the instructor off the site (and
+   * InstructorGuard locks them out); reinstating puts those courses back.
+   */
+  async setStatus(userId: number, status: InstructorStatus) {
+    await this.profiles.manager.transaction(async (m) => {
+      const res = await m.update(InstructorProfile, { userId }, { status });
+      if (!res.affected) throw new NotFoundException('Instructor not found');
+      if (status === 'suspended') {
+        await m.update(
+          Course,
+          { ownerUserId: userId, status: 'active' },
+          { status: 'inactive', unpublishedReason: SUSPENDED_REASON },
+        );
+      } else {
+        await m.update(
+          Course,
+          { ownerUserId: userId, unpublishedReason: SUSPENDED_REASON },
+          { status: 'active', unpublishedReason: null },
+        );
+      }
+    });
+    return this.status(userId);
+  }
+
+  /** Signing up is approved at once; admin checks courses afterwards. */
+  async apply(userId: number, dto: ApplyInstructorDto) {
+    const existing = await this.profiles.findOneBy({ userId });
+    // A suspended instructor cannot re-apply their way back in.
+    if (existing?.status === 'suspended') return this.status(userId);
+    await this.profiles.save({
+      userId,
+      status: existing?.status ?? 'approved',
+      answers: dto.answers,
+      termsAcceptedAt: existing?.termsAcceptedAt ?? new Date(),
+    });
+    return this.status(userId);
+  }
+
+  async status(userId: number) {
+    const p = await this.profiles.findOneBy({ userId });
+    return {
+      isInstructor: p?.status === 'approved',
+      status: p?.status ?? null,
+    };
+  }
 
   async overview(userId: number) {
     const [courseRows, [totals], attemptRows, monthRows] = await Promise.all([
@@ -44,7 +145,12 @@ export class InstructorsService {
                   AND uc.updated_at >= now() - interval '30 days') AS sales30,
                 count(uc.id) FILTER (WHERE ${PAID_SALE}
                   AND uc.updated_at >= now() - interval '60 days'
-                  AND uc.updated_at < now() - interval '30 days') AS sales_prev30
+                  AND uc.updated_at < now() - interval '30 days') AS sales_prev30,
+                coalesce(sum(${SOLD_AT}) FILTER (WHERE ${PAID_SALE}
+                  AND uc.updated_at >= now() - interval '30 days'), 0) AS gross30,
+                coalesce(sum(${SOLD_AT}) FILTER (WHERE ${PAID_SALE}
+                  AND uc.updated_at >= now() - interval '60 days'
+                  AND uc.updated_at < now() - interval '30 days'), 0) AS gross_prev30
          FROM course c
          LEFT JOIN user_course uc ON uc.course_id = c.id AND uc.deleted_at IS NULL
          WHERE c.owner_user_id = $1
@@ -76,7 +182,7 @@ export class InstructorsService {
       ),
       this.userCourses.query(
         `SELECT to_char(date_trunc('month', uc.updated_at), 'YYYY-MM') AS month,
-                sum(c.price) AS gross
+                sum(${SOLD_AT}) AS gross
          FROM user_course uc JOIN course c ON c.id = uc.course_id
          WHERE c.owner_user_id = $1 AND ${PAID_SALE} AND uc.deleted_at IS NULL
            AND uc.updated_at >= date_trunc('month', now()) - interval '11 months'
@@ -113,8 +219,8 @@ export class InstructorsService {
         deleted: Boolean(r.deleted),
         students: Number(r.students),
         sales30,
-        earning30: cents(earning(price) * sales30),
-        earningPrev30: cents(earning(price) * Number(r.sales_prev30)),
+        earning30: earning(Number(r.gross30)),
+        earningPrev30: earning(Number(r.gross_prev30)),
         attempts30: attempts.get(Number(r.id))?.attempts ?? 0,
         passRate30: attempts.get(Number(r.id))?.passRate ?? null,
       };
@@ -157,7 +263,7 @@ export class InstructorsService {
     const { start, end } = dateRange(from, to);
     const rows = await this.userCourses.query(
       `SELECT uc.id, uc.updated_at AS date, uc.order_by AS gateway,
-              c.id AS course_id, c.name AS course_name, c.price
+              c.id AS course_id, c.name AS course_name, ${SOLD_AT} AS price
        FROM user_course uc JOIN course c ON c.id = uc.course_id
        WHERE c.owner_user_id = $1 AND ${PAID_SALE} AND uc.deleted_at IS NULL
          AND uc.updated_at >= $3::date AND uc.updated_at < $4::date + 1
@@ -184,6 +290,31 @@ export class InstructorsService {
       sales,
       totalRevenue: cents(sales.reduce((t, s) => t + s.price, 0)),
       totalEarning: cents(sales.reduce((t, s) => t + s.earning, 0)),
+      ...this.channels(sales),
+    };
+  }
+
+  /**
+   * QR money reaches the platform, which owes the instructor their share;
+   * PayPal money reaches the instructor, who owes the platform its share.
+   */
+  private channels(sales: { gateway: string; price: number }[]) {
+    const gross = (gateways: string[]) =>
+      cents(
+        sales
+          .filter((s) => gateways.includes(s.gateway))
+          .reduce((t, s) => t + s.price, 0),
+      );
+    const platformCollected = gross(PLATFORM_GATEWAYS);
+    const youCollected = gross(INSTRUCTOR_GATEWAYS);
+    const owedToYou = cents(platformCollected * INSTRUCTOR_SHARE);
+    const owedToPlatform = cents(youCollected * PLATFORM_SHARE);
+    return {
+      platformCollected,
+      youCollected,
+      owedToYou,
+      owedToPlatform,
+      net: cents(owedToYou - owedToPlatform),
     };
   }
 

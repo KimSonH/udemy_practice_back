@@ -6,7 +6,6 @@ import {
   Param,
   UseGuards,
   Req,
-  Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -14,7 +13,7 @@ import { PaymentsService } from './payments.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import JwtAuthenticationGuard from 'src/authentication/guard/jwt-authentication.guard';
 import { RequestWithUser } from 'src/authentication/requestWithUser.interface';
-import { GenerateSessionDto } from './dto/generate-session.dto';
+import { RequestPaypalCourseDto } from './dto/request-paypal-course.dto';
 import { CreateSepayPaymentDto } from './dto/create-sepay-payment.dto';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { WebhookGuard } from './guard/webhook.guard';
@@ -77,17 +76,18 @@ export class PaymentsController {
     return res;
   }
 
-  @Get('generate-session')
-  async generateSession(@Query() query: GenerateSessionDto) {
-    return this.paymentsService.generateLinkSession(query);
-  }
-
-  @Post('verify-session')
-  async verifySession(@Body() body: { sessionId: string }) {
-    const verify = await this.paymentsService.verifySession(body.sessionId);
-    return await this.paymentsService.updateUserCourseWithStatus(
-      verify,
-      'completed',
+  /** "I paid by PayPal": records a pending order an admin approves later. */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthenticationGuard)
+  @Post('paypal-request')
+  requestPaypal(
+    @Req() req: RequestWithUser,
+    @Body() dto: RequestPaypalCourseDto,
+  ) {
+    return this.paymentsService.requestPaypalCourse(
+      req.user.id,
+      dto.courseId,
+      dto.channel,
     );
   }
 

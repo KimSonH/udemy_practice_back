@@ -51,7 +51,7 @@ describe('DashboardService.getCreatorRevenue', () => {
     expect(report.totalRevenue).toBe(34.99);
     // Only real gateways count: an admin grant is not a sale.
     expect(userCourses.query.mock.calls[0][1]).toEqual([
-      ['paypal', 'sepay', 'vietqr'],
+      ['paypal', 'sepay', 'vietqr', 'sepay_bank', 'paypal_me'],
       '2026-10-01',
       '2026-10-31',
     ]);

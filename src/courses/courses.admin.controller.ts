@@ -33,7 +33,7 @@ import LocalFilesInterceptor from 'src/interceptors/localFiles.interceptor';
 import { Course } from './entities/courses.entity';
 import { VideoCourseDto } from './dto/create-video-course.dto';
 import { GumroadService, lessonUrls } from 'src/gumroad/gumroad.service';
-import { UpdateStatusDto } from './dto/update-status.dto';
+import { UnpublishCourseDto, UpdateStatusDto } from './dto/update-status.dto';
 import { CourseSetsService } from 'src/course-sets/course-sets.service';
 import { CreateCourseSetForCourseDto } from 'src/course-sets/dto/create-course-set-for-course.dto';
 import { CourseSet } from 'src/course-sets/entities/course-set.entity';
@@ -230,6 +230,18 @@ export class CoursesAdminController {
   @Put(':id/reviewed')
   markReviewed(@Param('id', ParseIntPipe) id: number) {
     return this.coursesService.markReviewed(id);
+  }
+
+  @ApiOperation({
+    summary: 'Unpublish a course; the instructor sees the reason',
+  })
+  @ApiResponse({ status: 404, description: 'Course not found' })
+  @Put(':id/unpublish')
+  unpublish(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: UnpublishCourseDto,
+  ) {
+    return this.coursesService.adminUnpublish(id, body.reason);
   }
 
   @ApiOperation({ summary: 'Get course by ID' })

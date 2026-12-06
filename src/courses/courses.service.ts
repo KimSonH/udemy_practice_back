@@ -32,6 +32,11 @@ import { OrganizationsService } from 'src/organizations/organizations.service';
 import { VideoCourseDto } from './dto/create-video-course.dto';
 import { CourseSession } from 'src/course-sessions/entities/course-session.entity';
 import { CourseContent } from 'src/course-contents/entities/course-content.entity';
+import {
+  COURSE_SUBCATEGORIES,
+  CreateDraftCourseDto,
+  UpdateCourseDetailsDto,
+} from './dto/course-details.dto';
 
 /**
  * Sort keys `GET /admin/courses` accepts, mapped to the column each one orders
@@ -97,6 +102,24 @@ export function toPublicCourse(course: Course): Course {
   }
   return course;
 }
+
+/** What PATCH me/courses/:id/details may write; the DTO is not whitelisted. */
+const DETAIL_KEYS = [
+  'name',
+  'subtitle',
+  'content',
+  'language',
+  'level',
+  'categoryName',
+  'thumbnailImageUrl',
+  'objectives',
+  'requirements',
+  'targetAudience',
+  'type',
+  'price',
+  'durationMinutes',
+  'passingPercent',
+] as const satisfies readonly (keyof UpdateCourseDetailsDto & keyof Course)[];
 
 @Injectable()
 export class CoursesService {
@@ -997,11 +1020,21 @@ export class CoursesService {
     }
     if (course.ownerUserId) {
       const [owner] = await this.dataSource.query(
-        `SELECT concat_ws(' ', first_name, last_name) AS name
-         FROM "user" WHERE id = $1 AND deleted_at IS NULL`,
+        `SELECT concat_ws(' ', u.first_name, u.last_name) AS name,
+                p.paypal_me_url AS paypal,
+                u.email
+         FROM "user" u
+         LEFT JOIN instructor_profile p ON p.user_id = u.id AND p.status = 'approved'
+         WHERE u.id = $1 AND u.deleted_at IS NULL`,
         [course.ownerUserId],
       );
       course.creatorName = owner?.name?.trim() || null;
+      // Buyers pay PayPal straight to the instructor when they set a link.
+      course.creatorPaypalMeUrl = owner?.paypal ?? null;
+      // ponytail: emailjs sends from the browser, so the instructor's address
+      // ships with the course; only when they take PayPal.me orders.
+      // A server-side mailer would keep it private.
+      course.creatorEmail = owner?.paypal ? owner.email : null;
     }
     return course;
   }
@@ -1206,7 +1239,8 @@ export class CoursesService {
     course.price = price;
     course.status = status;
     course.type = type;
-    course.categoryName = '';
+    // Kept on update: the instructor's manage page sets it separately.
+    course.categoryName ??= '';
     course.content = content;
     course.slug = await this.generateSlug(name, course.id);
     course.thumbnailImageUrl = thumbnailImageUrl;
@@ -1290,6 +1324,109 @@ export class CoursesService {
       updateCourse,
     );
     return course;
+  }
+
+  /**
+   * "Create course" on the instructor side: a hidden course with only a title
+   * (and category), filled in afterwards on the manage page. A video course
+   * starts with one empty section, as on Udemy, which is also what tells it
+   * apart from a practice course everywhere else.
+   */
+  async createDraft(dto: CreateDraftCourseDto, ownerUserId: number) {
+    const base = {
+      name: dto.name.trim(),
+      content: '',
+      price: 0,
+      type: 'free',
+      status: 'inactive',
+    };
+    if (dto.kind === 'practice') {
+      return this.createCourse(
+        {
+          ...base,
+          categoryName: dto.categoryName,
+          courseSets: 1,
+          creationMode: 'manual',
+        } as CreateCourseDto,
+        ownerUserId,
+      );
+    }
+    const course = new Course();
+    course.ownerUserId = ownerUserId;
+    course.categoryName = dto.categoryName ?? '';
+    return this.batchInsertVideoCourse(course, {
+      ...base,
+      courseSessions: [{ name: 'Introduction', courseContents: [] }],
+    } as unknown as VideoCourseDto);
+  }
+
+  /** Saves only the manage-page fields sent; never status or owner. */
+  async updateDetails(id: number, dto: UpdateCourseDetailsDto) {
+    const patch: Partial<Course> = {};
+    for (const key of DETAIL_KEYS) {
+      if (dto[key] !== undefined)
+        (patch as Record<string, unknown>)[key] = dto[key];
+    }
+    for (const key of [
+      'objectives',
+      'requirements',
+      'targetAudience',
+    ] as const) {
+      if (patch[key])
+        patch[key] = patch[key].map((s) => s.trim()).filter(Boolean);
+    }
+    if (patch.name) {
+      patch.name = patch.name.trim();
+      patch.slug = await this.generateSlug(patch.name, id);
+    }
+    // A subcategory only means something under its category: check it against
+    // the category sent, else the saved one. Changing the category without
+    // naming a subcategory clears the old one, which belonged elsewhere.
+    if (dto.categoryName !== undefined || dto.subcategory !== undefined) {
+      const category =
+        dto.categoryName ??
+        (await this.coursesRepository.findOneBy({ id }))?.categoryName;
+      const sub = dto.subcategory?.trim() || null;
+      if (sub && !COURSE_SUBCATEGORIES[category ?? '']?.includes(sub))
+        throw new BadRequestException(
+          'subcategory does not belong to the category',
+        );
+      patch.subcategory = sub;
+    }
+    if (Object.keys(patch).length)
+      await this.coursesRepository.update(id, patch);
+    return this.getCourseById(id);
+  }
+
+  /** The course with live question counts, as the publish checklist needs. */
+  async getForChecklist(id: number) {
+    const course = await this.getCourseById(id);
+    await this.attachQuestionCounts([course]);
+    return course;
+  }
+
+  async setPublished(id: number, published: boolean) {
+    const course = await this.coursesRepository.findOneByOrFail({ id });
+    await this.coursesRepository.update(id, {
+      status: published ? 'active' : 'inactive',
+      publishedAt: published
+        ? (course.publishedAt ?? new Date())
+        : course.publishedAt,
+      // Republishing after an admin took it down: the reason is answered, and
+      // the admin gets the course back in the review queue.
+      ...(published && course.unpublishedReason
+        ? { unpublishedReason: null, reviewedAt: null }
+        : {}),
+    });
+  }
+
+  /** Admin takes a course off the public site and tells the instructor why. */
+  async adminUnpublish(id: number, reason: string) {
+    const result = await this.coursesRepository.update(id, {
+      status: 'inactive',
+      unpublishedReason: reason.trim(),
+    });
+    if (!result.affected) throw new NotFoundException('Course not found');
   }
 
   /**
@@ -1387,7 +1524,8 @@ export class CoursesService {
       });
       return this.coursesRepository.update(
         courses.map((course) => course.id),
-        { status },
+        // An admin putting a course back up withdraws their reason too.
+        status === 'active' ? { status, unpublishedReason: null } : { status },
       );
     } catch (error) {
       this.logger.error(`Error updating many status: ${error.message}`);

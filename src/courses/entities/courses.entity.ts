@@ -57,6 +57,9 @@ export class Course {
   @Column({ name: 'category_name', nullable: true })
   public categoryName?: string;
 
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  public subcategory?: string | null;
+
   @Column({ name: 'slug', unique: true })
   public slug: string;
 
@@ -75,6 +78,35 @@ export class Course {
    */
   @Column({ name: 'passing_percent', type: 'int', nullable: true })
   public passingPercent?: number;
+
+  /** Landing page: one line under the title. */
+  @Column({ name: 'subtitle', type: 'varchar', length: 120, nullable: true })
+  public subtitle?: string | null;
+
+  @Column({ name: 'language', type: 'varchar', length: 40, nullable: true })
+  public language?: string | null;
+
+  /** beginner | intermediate | expert | all */
+  @Column({ name: 'level', type: 'varchar', length: 20, nullable: true })
+  public level?: string | null;
+
+  /** Intended learners: what they will learn (Udemy asks for at least 4). */
+  @Column({ name: 'objectives', type: 'jsonb', nullable: true })
+  public objectives?: string[] | null;
+
+  @Column({ name: 'requirements', type: 'jsonb', nullable: true })
+  public requirements?: string[] | null;
+
+  @Column({ name: 'target_audience', type: 'jsonb', nullable: true })
+  public targetAudience?: string[] | null;
+
+  /** First time the instructor published it; kept when unpublished. */
+  @Column({ name: 'published_at', type: 'timestamp', nullable: true })
+  public publishedAt?: Date | null;
+
+  /** Why an admin unpublished it, shown to the instructor; null otherwise. */
+  @Column({ name: 'unpublished_reason', type: 'text', nullable: true })
+  public unpublishedReason?: string | null;
 
   /**
    * The learner who created the course; null for admin courses. An id rather
@@ -95,6 +127,12 @@ export class Course {
    * a column; the owner relation stays excluded so no email can leak.
    */
   public creatorName?: string | null;
+
+  /** Not a column: the instructor's PayPal.me link, on the public page. */
+  public creatorPaypalMeUrl?: string | null;
+
+  /** Not a column: where PayPal.me order notices go; set only with that link. */
+  public creatorEmail?: string | null;
 
   /** Lessons of a video course, filled in only by list endpoints. */
   public lessonCount?: number;
