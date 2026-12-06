@@ -1,0 +1,102 @@
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { CoursesService } from './courses.service';
+import {
+  CreateDraftCourseDto,
+  UpdateCourseDetailsDto,
+} from './dto/course-details.dto';
+
+describe('CoursesService.updateDetails', () => {
+  it('saves only manage-page fields and trims lists', async () => {
+    const update = jest.fn(async () => undefined);
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.assign(service, {
+      coursesRepository: { update },
+      getCourseById: jest.fn(async () => ({})),
+      generateSlug: jest.fn(async () => 'new-name'),
+    });
+    await service.updateDetails(3, {
+      name: ' New name ',
+      objectives: [' one ', '', 'two'],
+      status: 'active',
+      ownerUserId: 99,
+    } as never);
+    expect(update).toHaveBeenCalledWith(3, {
+      name: 'New name',
+      slug: 'new-name',
+      objectives: ['one', 'two'],
+    });
+  });
+});
+
+describe('CoursesService.updateDetails subcategory', () => {
+  const setup = (saved?: string) => {
+    const update = jest.fn(async () => undefined);
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.assign(service, {
+      coursesRepository: {
+        update,
+        findOneBy: jest.fn(async () => ({ categoryName: saved })),
+      },
+      getCourseById: jest.fn(async () => ({})),
+    });
+    return { service, update };
+  };
+
+  it('takes a subcategory of the category sent or saved', async () => {
+    const a = setup();
+    await a.service.updateDetails(1, {
+      categoryName: 'IT & Software',
+      subcategory: 'IT Certifications',
+    });
+    expect(a.update).toHaveBeenCalledWith(1, {
+      categoryName: 'IT & Software',
+      subcategory: 'IT Certifications',
+    });
+
+    const b = setup('Music');
+    await b.service.updateDetails(1, { subcategory: 'Vocal' });
+    expect(b.update).toHaveBeenCalledWith(1, { subcategory: 'Vocal' });
+  });
+
+  it('refuses one from another category, and clears it on a category change', async () => {
+    const a = setup('Music');
+    await expect(
+      a.service.updateDetails(1, { subcategory: 'IT Certifications' }),
+    ).rejects.toThrow('subcategory does not belong to the category');
+    expect(a.update).not.toHaveBeenCalled();
+
+    const b = setup('Music');
+    await b.service.updateDetails(1, { categoryName: 'Design' });
+    expect(b.update).toHaveBeenCalledWith(1, {
+      categoryName: 'Design',
+      subcategory: null,
+    });
+  });
+});
+
+describe('course category', () => {
+  const errors = (cls: new () => object, body: object) =>
+    validateSync(plainToInstance(cls, body)).map((e) => e.property);
+
+  it('only takes one of the Udemy categories', () => {
+    expect(
+      errors(CreateDraftCourseDto, {
+        kind: 'practice',
+        name: 'x',
+        categoryName: 'IT & Software',
+      }),
+    ).toEqual([]);
+    expect(
+      errors(CreateDraftCourseDto, {
+        kind: 'practice',
+        name: 'x',
+        categoryName: 'Hacking',
+      }),
+    ).toEqual(['categoryName']);
+    expect(errors(UpdateCourseDetailsDto, { categoryName: 'AWS' })).toEqual([
+      'categoryName',
+    ]);
+    expect(errors(UpdateCourseDetailsDto, {})).toEqual([]);
+  });
+});

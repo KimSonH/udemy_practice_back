@@ -1,4 +1,4 @@
-import { OmitType, PartialType } from '@nestjs/swagger';
+import { OmitType, PartialType, PickType } from '@nestjs/swagger';
 import { CreateCourseDto } from './create-course.dto';
 import { VideoCourseDto } from './create-video-course.dto';
 
@@ -19,4 +19,9 @@ export class UpdateMyCourseDto extends PartialType(CreateMyCourseDto) {}
 export class MyVideoCourseDto extends OmitType(VideoCourseDto, [
   'organizationId',
   'id',
+] as const) {}
+
+/** PUT me/courses/:id/curriculum: sections and lectures only. */
+export class CurriculumDto extends PickType(MyVideoCourseDto, [
+  'courseSessions',
 ] as const) {}

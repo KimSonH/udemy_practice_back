@@ -15,6 +15,12 @@ function setup(owned = true) {
     createVideoCourse: jest.fn(async () => ({ id: 2 })),
     deleteCourse: jest.fn(),
     markUnreviewed: jest.fn(),
+    getForChecklist: jest.fn(async () => ({
+      name: 'x',
+      courseSets: [{ questionCount: 0 }],
+      courseSessions: [],
+    })),
+    setPublished: jest.fn(async () => undefined),
     assertSetOwnedBy: jest.fn(async () => {
       if (!owned) throw new NotFoundException('Course set not found');
       return 3;
@@ -51,6 +57,29 @@ describe('CoursesMeController', () => {
     expect(dto.creationMode).toBe('manual');
     expect(dto.organizationId).toBeUndefined();
     expect(dto.udemyQuestionBanks).toBeUndefined();
+  });
+
+  it('never takes status from the course forms', async () => {
+    const { service, controller } = setup();
+    await controller.create(req, { name: 'x', status: 'active' } as never);
+    await controller.update(req, 1, { status: 'active' } as never);
+    const created = service.createCourse.mock.calls[0] as unknown as [
+      Record<string, unknown>,
+    ];
+    const updated = service.updateCourse.mock.calls[0] as unknown as [
+      number,
+      Record<string, unknown>,
+    ];
+    expect(created[0].status).toBe('inactive');
+    expect(updated[1].status).toBeUndefined();
+  });
+
+  it('refuses to publish a course that fails the checklist', async () => {
+    const { service, controller } = setup();
+    await expect(controller.publish(req, 1)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(service.setPublished).not.toHaveBeenCalled();
   });
 
   it('refuses to touch a course the caller does not own', async () => {
