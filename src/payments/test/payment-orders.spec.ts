@@ -39,6 +39,7 @@ function setup(env: Record<string, unknown> = {}) {
     findOne: jest.fn(),
     update: jest.fn(),
     exists: jest.fn().mockResolvedValue(false),
+    query: jest.fn().mockResolvedValue([]),
   };
   const premium = {
     findOne: jest.fn().mockResolvedValue(null),
@@ -132,10 +133,13 @@ describe('PaymentOrdersService', () => {
         }),
       );
       expect(res.code).toMatch(/^UG[A-HJ-NP-Z2-9]{8}$/);
+      expect(res.transferContent).toMatch(
+        /^[a-z]+ [a-z]+ [a-z]+ chuyen khoan$/,
+      );
       expect(res.amountVnd).toBe(497500);
       const qr = new URL(res.qrUrl);
       expect(qr.searchParams.get('amount')).toBe('497500');
-      expect(qr.searchParams.get('des')).toBe(res.code);
+      expect(qr.searchParams.get('des')).toBe(res.transferContent);
       expect(qr.searchParams.get('acc')).toBe('04301010800418');
     });
 
@@ -348,6 +352,97 @@ describe('PaymentOrdersService', () => {
         expect.anything(),
       );
       expect(manager.findOne).not.toHaveBeenCalled();
+    });
+
+    describe('by the name in the content', () => {
+      const named = (over: Partial<PaymentOrder> = {}) =>
+        pendingOrder({ transferNote: 'ngo van toan chuyen khoan', ...over });
+      const live = {
+        id: 5,
+        status: 'pending',
+        expires_at: new Date(Date.now() + HOUR),
+      };
+
+      it('exact amount: paid, matched on the unaccented name', async () => {
+        const { service, manager } = setup();
+        manager.query.mockResolvedValue([live]);
+        manager.findOne.mockResolvedValue(named());
+
+        await service.handleBankWebhook(
+          transfer({ content: 'MBVCB.1.NGO VAN TOAN CHUYEN KHOAN.CT' }),
+        );
+
+        expect(manager.query.mock.calls[0][1][0]).toBe(
+          'mbvcb1ngovantoanchuyenkhoanct',
+        );
+        expect(manager.update).toHaveBeenCalledWith(
+          PaymentOrder,
+          5,
+          expect.objectContaining({ status: 'paid' }),
+        );
+      });
+
+      it('any other amount: needs review, no course', async () => {
+        const { service, manager } = setup();
+        manager.query.mockResolvedValue([live]);
+        manager.findOne.mockResolvedValue(named());
+
+        await service.handleBankWebhook(
+          transfer({
+            content: 'ngo van toan chuyen khoan',
+            transferAmount: 600000,
+          }),
+        );
+
+        expect(manager.update).toHaveBeenCalledWith(
+          PaymentOrder,
+          5,
+          expect.objectContaining({ status: 'needs_review' }),
+        );
+        expect(manager.insert).not.toHaveBeenCalledWith(
+          UserCourse,
+          expect.anything(),
+        );
+      });
+
+      it('two open orders fit: left for the admin', async () => {
+        const { service, manager } = setup();
+        manager.query.mockResolvedValue([live, { ...live, id: 6 }]);
+
+        await service.handleBankWebhook(
+          transfer({ content: 'ngo van toan chuyen khoan' }),
+        );
+
+        expect(manager.findOne).not.toHaveBeenCalled();
+        expect(manager.update).not.toHaveBeenCalled();
+      });
+
+      it('an open order wins over an expired one with the same name', async () => {
+        const { service, manager } = setup();
+        manager.query.mockResolvedValue([
+          { id: 4, status: 'expired', expires_at: new Date(Date.now() - HOUR) },
+          live,
+        ]);
+        manager.findOne.mockResolvedValue(named());
+
+        await service.handleBankWebhook(
+          transfer({ content: 'ngo van toan chuyen khoan' }),
+        );
+
+        expect(manager.findOne).toHaveBeenCalledWith(
+          PaymentOrder,
+          expect.objectContaining({ where: { id: 5 } }),
+        );
+      });
+
+      it('no "chuyen khoan" in the content: looks nothing up', async () => {
+        const { service, manager } = setup();
+
+        await service.handleBankWebhook(transfer({ content: 'ngo van toan' }));
+
+        expect(manager.query).not.toHaveBeenCalled();
+        expect(manager.update).not.toHaveBeenCalled();
+      });
     });
 
     it('second transfer for an order already paid: left for the admin', async () => {
