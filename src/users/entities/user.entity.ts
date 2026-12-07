@@ -46,7 +46,7 @@ export class User {
   @Column({ name: 'headline', type: 'varchar', length: 120, nullable: true })
   public headline?: string | null;
 
-  /** Plain text; blank lines separate paragraphs. */
+  /** HTML from the editor; older rows are plain text with blank lines. */
   @Column({ name: 'bio', type: 'text', nullable: true })
   public bio?: string | null;
 
@@ -56,6 +56,10 @@ export class User {
 
   @Column({ name: 'profile_links', type: 'jsonb', nullable: true })
   public profileLinks?: ProfileLinks | null;
+
+  /** The instructor chose to show their public page, courses or not. */
+  @Column({ name: 'profile_public', type: 'boolean', default: false })
+  public profilePublic!: boolean;
 
   @Column({
     name: 'current_hashed_refresh_token',
