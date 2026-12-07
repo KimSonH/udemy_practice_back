@@ -22,6 +22,7 @@ import { UpdateCourseDto } from './dto/update-course.dto';
 import { UdemyQuestionBanksService } from 'src/udemy-question-banks/udemy-question-banks.service';
 import { CourseSetsService } from 'src/course-sets/course-sets.service';
 import { CourseSet } from 'src/course-sets/entities/course-set.entity';
+import { UdemyQuestionBank } from 'src/udemy-question-banks/entities/udemy-question-bank.entity';
 import { PaginationParams } from 'src/common/pagination.type';
 import { resolveSort } from 'src/common/resolve-sort';
 import { normalize, join } from 'path';
@@ -958,6 +959,86 @@ export class CoursesService {
       this.logger.error(`Error getting random video courses: ${error.message}`);
       throw new BadRequestException('Error getting random video courses');
     }
+  }
+
+  /**
+   * Active practice-test courses, most enrolled first. The count only orders
+   * the shelf; it is never sent, so the page cannot show it as a claim.
+   */
+  async getPopularCourses(limit = 10) {
+    const rows = await this.coursesRepository
+      .createQueryBuilder('course')
+      .select('course.id', 'id')
+      .leftJoin('course.userCourses', 'uc')
+      .leftJoin('course.courseSessions', 'cs')
+      .where('course.status = :status', { status: 'active' })
+      .andWhere('cs.id IS NULL')
+      .groupBy('course.id')
+      .orderBy('COUNT(DISTINCT uc.id)', 'DESC')
+      .addOrderBy('course.id', 'ASC')
+      .limit(limit)
+      .getRawMany<{ id: number }>();
+    const ids = rows.map((r) => Number(r.id));
+    if (!ids.length) return [];
+
+    const items = await this.coursesRepository.find({
+      where: { id: In(ids) },
+      relations: this.randomRelations,
+      select: this.listSelect,
+    });
+    await this.attachQuestionCounts(items);
+    return items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  }
+
+  /**
+   * Ten questions from the first set (lowest order) of a free active course,
+   * for the home page try-out. A free course is already open to everyone,
+   * so its answers can be public. Picks a random free course with questions
+   * each call; null when there is none.
+   */
+  async getSampleQuestions() {
+    const manager = this.coursesRepository.manager;
+    const course = await this.coursesRepository
+      .createQueryBuilder('course')
+      .select(['course.id', 'course.name', 'course.slug'])
+      .innerJoin('course.courseSets', 's')
+      .innerJoin('s.udemyQuestionBanks', 'q')
+      .where('course.status = :status', { status: 'active' })
+      .andWhere("course.type <> 'paid'")
+      .orderBy('RANDOM()')
+      .getOne();
+    if (!course) return null;
+
+    const set = await manager
+      .getRepository(CourseSet)
+      .createQueryBuilder('s')
+      .innerJoin('s.udemyQuestionBanks', 'q')
+      .where('s.course_id = :id', { id: course.id })
+      .orderBy('s.order', 'ASC')
+      .addOrderBy('s.id', 'ASC')
+      .getOne();
+    if (!set) return null;
+
+    const rows = await manager
+      .getRepository(UdemyQuestionBank)
+      .createQueryBuilder('q')
+      .innerJoin(
+        'course_set_udemy_question_bank',
+        'j',
+        'j.udemy_question_bank_id = q.id',
+      )
+      .where('j.course_set_id = :id', { id: set.id })
+      .andWhere("COALESCE(TRIM(q.question), '') <> ''")
+      .andWhere("COALESCE(TRIM(q.correct_answer), '') <> ''")
+      .orderBy('q.id', 'ASC')
+      .limit(10)
+      .getMany();
+
+    return {
+      course: { id: course.id, name: course.name, slug: course.slug },
+      setName: set.name,
+      questions: rows,
+    };
   }
 
   async getCourses(page: number, limit: number) {

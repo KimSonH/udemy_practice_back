@@ -92,6 +92,20 @@ export class CoursesController {
     return this.coursesService.getRandomVideoCourses();
   }
 
+  @ApiOperation({ summary: 'Most enrolled practice-test courses' })
+  @Get('popular')
+  getPopularCourses() {
+    return this.coursesService.getPopularCourses();
+  }
+
+  @ApiOperation({
+    summary: 'Ten questions from the first set of a free course',
+  })
+  @Get('sample-questions')
+  getSampleQuestions() {
+    return this.coursesService.getSampleQuestions();
+  }
+
   @ApiOperation({ summary: 'Get courses by organization' })
   @ApiResponse({
     status: 200,
