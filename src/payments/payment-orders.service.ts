@@ -29,12 +29,19 @@ import {
 import { TBTransaction } from './entities/tb-transaction.entity';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { CreateSepayOrderDto } from './dto/create-sepay-order.dto';
+import {
+  compactText,
+  randomTransferNote,
+  TRANSFER_SUFFIX,
+} from './transfer-note';
 
 const ORDER_TTL_MS = 24 * 60 * 60 * 1000;
 // No 0/O or 1/I: buyers type the code by hand when the QR does not scan.
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_PREFIX = 'UG';
 const CODE_PATTERN = /UG[A-Z0-9]{6,}/;
+// A late transfer may still match an order this old by its name.
+const NAME_MATCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class PaymentOrdersService {
@@ -88,11 +95,14 @@ export class PaymentOrdersService {
       });
     }
 
+    // Orders made before names keep their code as the content.
+    const transferContent = order.transferNote ?? order.code;
     return {
       code: order.code,
       status: order.status,
       amountVnd: order.amountVnd,
       expiresAt: order.expiresAt,
+      transferContent,
       bankInfo: bank,
       qrUrl:
         'https://qr.sepay.vn/img?' +
@@ -100,7 +110,7 @@ export class PaymentOrdersService {
           acc: bank.accountNumber,
           bank: bank.bankCode,
           amount: String(order.amountVnd),
-          des: order.code,
+          des: transferContent,
         }).toString(),
     };
   }
@@ -222,20 +232,10 @@ export class PaymentOrdersService {
     manager: EntityManager,
     payload: CreateTransactionDto,
   ) {
-    const code = this.extractCode(payload);
-    if (!code) {
-      this.logger.warn(`SePay transfer id=${payload.id} carries no order code`);
-      return;
-    }
-
-    const order = await manager.findOne(PaymentOrder, {
-      where: { code },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!order) {
-      this.logger.warn(`SePay transfer id=${payload.id}: no order ${code}`);
-      return;
-    }
+    const found = await this.findOrderForTransfer(manager, payload);
+    if (!found) return;
+    const { order, byName } = found;
+    const code = order.code;
     if (order.status !== 'pending' && order.status !== 'expired') {
       // Already paid or under review: a second transfer for the same code is
       // left unmatched in tb_transactions for the admin, never applied twice.
@@ -247,8 +247,10 @@ export class PaymentOrdersService {
 
     const paid = Math.round(Number(payload.transferAmount));
     const late = order.expiresAt <= new Date();
-    let status: PaymentOrderStatus =
-      !late && paid >= order.amountVnd ? 'paid' : 'needs_review';
+    // A name can belong to a real person paying someone else on the shared
+    // account, so a name match pays out only for the exact amount.
+    const enough = byName ? paid === order.amountVnd : paid >= order.amountVnd;
+    let status: PaymentOrderStatus = !late && enough ? 'paid' : 'needs_review';
 
     if (status === 'paid') {
       try {
@@ -275,10 +277,67 @@ export class PaymentOrdersService {
     });
   }
 
+  /**
+   * The order a transfer pays for: by its UG code (orders made before names),
+   * else by the one open order whose name is in the content. None when nothing
+   * or more than one order fits; the transfer then waits for the admin.
+   */
+  private async findOrderForTransfer(
+    manager: EntityManager,
+    payload: CreateTransactionDto,
+  ): Promise<{ order: PaymentOrder; byName: boolean } | null> {
+    const lock = { mode: 'pessimistic_write' as const };
+    const code = this.extractCode(payload);
+    if (code) {
+      const order = await manager.findOne(PaymentOrder, {
+        where: { code },
+        lock,
+      });
+      if (!order) {
+        this.logger.warn(`SePay transfer id=${payload.id}: no order ${code}`);
+      }
+      return order ? { order, byName: false } : null;
+    }
+
+    const content = compactText(payload.content ?? '');
+    if (!content.includes(compactText(TRANSFER_SUFFIX))) {
+      this.logger.warn(`SePay transfer id=${payload.id} carries no order name`);
+      return null;
+    }
+    const rows: { id: number; status: string; expires_at: Date }[] =
+      await manager.query(
+        `SELECT id, status, expires_at FROM payment_orders
+          WHERE transfer_note IS NOT NULL
+            AND status IN ('pending', 'expired')
+            AND created_at > $2
+            AND strpos($1, replace(transfer_note, ' ', '')) > 0
+          LIMIT 5`,
+        [content, new Date(Date.now() - NAME_MATCH_WINDOW_MS)],
+      );
+    // A live order wins over an expired one that once had the same name.
+    const now = new Date();
+    const live = rows.filter(
+      (r) => r.status === 'pending' && new Date(r.expires_at) > now,
+    );
+    const pick = live.length ? live : rows;
+    if (pick.length !== 1) {
+      this.logger.warn(
+        `SePay transfer id=${payload.id}: ${pick.length} orders match its name`,
+      );
+      return null;
+    }
+    const order = await manager.findOne(PaymentOrder, {
+      where: { id: pick[0].id },
+      lock,
+    });
+    return order ? { order, byName: true } : null;
+  }
+
   /** Admin: orders in one status, newest first, with buyer and course. */
   listOrdersForAdmin(status: PaymentOrderStatus) {
     return this.dataSource.query(
-      `SELECT o.code, o.status, o.amount_vnd::float8 AS "amountVnd",
+      `SELECT o.code, o.transfer_note AS "transferNote", o.status,
+              o.amount_vnd::float8 AS "amountVnd",
               o.paid_amount_vnd::float8 AS "paidAmountVnd",
               o.sepay_transaction_id::text AS "sepayTransactionId",
               o.paid_at AS "paidAt", o.expires_at AS "expiresAt",
@@ -448,6 +507,7 @@ export class PaymentOrdersService {
       PaymentOrder,
       | 'id'
       | 'code'
+      | 'transferNote'
       | 'status'
       | 'gateway'
       | 'sepayTransactionId'
@@ -456,11 +516,16 @@ export class PaymentOrdersService {
       | 'createdAt'
     >,
   ) {
-    // 32^8 codes: a clash is near impossible, but the unique index decides.
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // 32^8 codes never clash in practice; a name may already be on another
+    // open order (16 x 16 x 40 names). The unique indexes decide; retry.
+    for (let attempt = 0; attempt < 5; attempt++) {
       try {
         return await this.orders.save(
-          this.orders.create({ ...fields, code: this.newCode() }),
+          this.orders.create({
+            ...fields,
+            code: this.newCode(),
+            transferNote: randomTransferNote(),
+          }),
         );
       } catch (error) {
         if (!this.isUniqueViolation(error)) throw error;

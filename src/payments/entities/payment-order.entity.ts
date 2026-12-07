@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
@@ -14,17 +15,32 @@ export type PaymentOrderStatus =
   | 'needs_review';
 
 /**
- * One purchase paid by bank transfer. The buyer puts `code` in the transfer
- * content; SePay's webhook sends it back and we match the money to this row.
+ * One purchase paid by bank transfer. The buyer puts `transferNote` (a random
+ * name, e.g. "ngo van toan chuyen khoan") in the transfer content; SePay's
+ * webhook sends it back and we match the money to this row. Orders made
+ * before that carry `code` in the content instead.
  * The VND amount is fixed when the order is created and never recomputed.
  */
 @Entity('payment_orders')
+// One open order per name, so a transfer's name points at one order.
+@Index('UQ_payment_orders_pending_note', ['transferNote'], {
+  unique: true,
+  where: `"status" = 'pending' AND "transfer_note" IS NOT NULL`,
+})
 export class PaymentOrder {
   @PrimaryGeneratedColumn()
   id: number;
 
   @Column({ type: 'varchar', length: 16, unique: true })
   code: string;
+
+  @Column({
+    name: 'transfer_note',
+    type: 'varchar',
+    length: 80,
+    nullable: true,
+  })
+  transferNote: string | null;
 
   @Column({ name: 'user_id', type: 'int' })
   userId: number;
