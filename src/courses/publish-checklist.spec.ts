@@ -8,6 +8,7 @@ const ready = (over: Partial<Course> = {}) =>
     content: `<p>${'x'.repeat(200)}</p>`,
     language: 'English',
     level: 'intermediate',
+    organization: { id: 1 },
     categoryName: 'IT & Software',
     subcategory: 'IT Certifications',
     thumbnailImageUrl: 'a.png',
