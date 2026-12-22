@@ -5,6 +5,7 @@ import {
   CreateDraftCourseDto,
   UpdateCourseDetailsDto,
 } from './dto/course-details.dto';
+import { UpdateCourseDto } from './dto/update-course.dto';
 
 describe('CoursesService.updateDetails', () => {
   it('saves only manage-page fields and trims lists', async () => {
@@ -134,6 +135,117 @@ describe('CoursesService publish after an admin unpublish', () => {
       publishedAt: expect.any(Date),
       unpublishedReason: null,
       reviewedAt: null,
+    });
+  });
+});
+
+describe('admin course landing fields', () => {
+  const errors = (dto: object) =>
+    validateSync(plainToInstance(UpdateCourseDto, dto)).map((e) => e.property);
+
+  it('accepts them and enforces the instructor limits', () => {
+    expect(
+      errors({ subtitle: 'a', objectives: ['b'], requirements: [] }),
+    ).toEqual([]);
+    expect(
+      errors({
+        subtitle: 'x'.repeat(121),
+        objectives: Array(11).fill('a'),
+        targetAudience: ['x'.repeat(161)],
+      }).sort(),
+    ).toEqual(['objectives', 'subtitle', 'targetAudience']);
+  });
+
+  it('refuses a subcategory of another category on both course kinds', async () => {
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.assign(service, {
+      getCourseById: jest.fn(async () => ({})),
+      generateSlug: jest.fn(async () => 'slug'),
+    });
+    const dto = {
+      name: 'x',
+      categoryName: 'IT & Software',
+      subcategory: 'Accounting & Bookkeeping',
+    } as never;
+    await expect(service.updateCourse(3, dto)).rejects.toThrow('subcategory');
+    await expect(service.updateVideoCourse(3, dto)).rejects.toThrow(
+      'subcategory',
+    );
+  });
+
+  it('saves the ones sent and keeps the ones left out', async () => {
+    const course = { creationMode: 'manual', requirements: ['kept'] };
+    const save = jest.fn();
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.assign(service, {
+      getCourseById: jest.fn(async () => course),
+      generateSlug: jest.fn(async () => 'slug'),
+      dataSource: {
+        createQueryRunner: () => ({
+          connect: jest.fn(),
+          startTransaction: jest.fn(),
+          commitTransaction: jest.fn(),
+          rollbackTransaction: jest.fn(),
+          release: jest.fn(),
+          manager: { save },
+        }),
+      },
+    });
+    await service.updateCourse(3, {
+      name: 'PL-300',
+      objectives: [' one ', ''],
+    } as never);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ objectives: ['one'], requirements: ['kept'] }),
+    );
+  });
+});
+
+describe('CoursesService organization', () => {
+  const make = (found: unknown) => {
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    const update = jest.fn();
+    Object.assign(service, {
+      dataSource: { getRepository: () => ({ findOneBy: async () => found }) },
+      coursesRepository: { update },
+      getCourseById: jest.fn(async () => ({})),
+      createCourse: jest.fn(async (dto) => dto),
+    });
+    return { service, update };
+  };
+
+  it('saves the one picked and refuses an unknown one', async () => {
+    const ok = make({ id: 6 });
+    await ok.service.updateDetails(3, { organizationId: 6 });
+    expect(ok.update).toHaveBeenCalledWith(3, { organization: { id: 6 } });
+
+    const bad = make(null);
+    await expect(
+      bad.service.updateDetails(3, { organizationId: 99 }),
+    ).rejects.toThrow('Organization not found');
+    await expect(
+      bad.service.createDraft({
+        kind: 'practice',
+        name: 'x',
+        organizationId: 99,
+      }),
+    ).rejects.toThrow('Organization not found');
+  });
+
+  it('starts an admin draft from the admin defaults, always hidden', async () => {
+    const { service } = make({ id: 6 });
+    await expect(
+      service.createDraft(
+        { kind: 'practice', name: ' x ', organizationId: 6 },
+        undefined,
+        { price: 5, type: 'paid', courseSets: 6 },
+      ),
+    ).resolves.toMatchObject({
+      name: 'x',
+      price: 5,
+      courseSets: 6,
+      status: 'inactive',
+      organizationId: '6',
     });
   });
 });

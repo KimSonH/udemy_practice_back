@@ -7,8 +7,9 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CreateCourseSessionDto } from 'src/course-sessions/dto/create-course-session.dto';
+import { CourseLandingDto } from './course-landing.dto';
 
-export class VideoCourseDto {
+export class VideoCourseDto extends CourseLandingDto {
   @ApiProperty({ description: 'Id of the course' })
   @IsNumber()
   @IsOptional()
@@ -60,4 +61,12 @@ export class VideoCourseDto {
 
   @ValidateNested({ each: true })
   courseSessions: CreateCourseSessionDto[];
+
+  @ApiProperty({
+    description: 'Category; left out, the saved one stays',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  categoryName?: string;
 }

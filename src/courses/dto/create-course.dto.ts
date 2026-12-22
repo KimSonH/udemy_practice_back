@@ -9,6 +9,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
+import { CourseLandingDto } from './course-landing.dto';
 
 export const MAX_COURSE_SETS = 6;
 /** Ten hours. A practice test longer than a working day is a typo, not a plan. */
@@ -28,7 +29,7 @@ export class UdemyQuestionBankDto {
   numberOfQuestions: number;
 }
 
-export class CreateCourseDto {
+export class CreateCourseDto extends CourseLandingDto {
   @ApiProperty({ description: 'Name of the course' })
   @IsString()
   @IsNotEmpty()

@@ -12,6 +12,7 @@ import {
   UseInterceptors,
   UploadedFile,
   ParseIntPipe,
+  Patch,
 } from '@nestjs/common';
 import { CoursesService } from './courses.service';
 import { AdminCourseQuery } from './dto/admin-course-query.dto';
@@ -37,6 +38,25 @@ import { UnpublishCourseDto, UpdateStatusDto } from './dto/update-status.dto';
 import { CourseSetsService } from 'src/course-sets/course-sets.service';
 import { CreateCourseSetForCourseDto } from 'src/course-sets/dto/create-course-set-for-course.dto';
 import { CourseSet } from 'src/course-sets/entities/course-set.entity';
+import { CurriculumDto } from './dto/my-course.dto';
+import {
+  CreateDraftCourseDto,
+  UpdateCourseDetailsDto,
+} from './dto/course-details.dto';
+import { publishChecklist } from './publish-checklist';
+
+/** What a course made in the admin starts with. */
+const ADMIN_DRAFT_DEFAULTS = {
+  practice: {
+    price: 5,
+    type: 'paid',
+    courseSets: 6,
+    durationMinutes: 360,
+    passingPercent: 70,
+  },
+  // Free until priced, as on the instructor's side.
+  video: {},
+};
 
 @ApiTags('Admin Courses')
 @ApiBearerAuth()
@@ -92,6 +112,55 @@ export class CoursesAdminController {
   async createVideoCourse(@Body() course: VideoCourseDto) {
     await this.gumroadService.assertNotRetired(lessonUrls(course));
     return this.coursesService.createVideoCourse(course);
+  }
+
+  @ApiOperation({ summary: 'Create a hidden course from its first details' })
+  @Post('draft')
+  createDraft(@Body() dto: CreateDraftCourseDto) {
+    return this.coursesService.createDraft(
+      dto,
+      undefined,
+      ADMIN_DRAFT_DEFAULTS[dto.kind],
+    );
+  }
+
+  @ApiOperation({ summary: 'Save one section of the manage page' })
+  @Patch(':id/details')
+  updateDetails(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateCourseDetailsDto,
+  ) {
+    return this.coursesService.updateDetails(id, dto);
+  }
+
+  @ApiOperation({ summary: 'Save the sections and lectures of a video course' })
+  @Put(':id/curriculum')
+  async updateCurriculum(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CurriculumDto,
+  ) {
+    const current = await this.coursesService.getCourseById(id);
+    if (!current.courseSessions?.length) {
+      throw new BadRequestException('This is not a video course');
+    }
+    const data = {
+      name: current.name,
+      description: current.description,
+      content: current.content ?? '',
+      price: current.price,
+      type: current.type,
+      status: current.status,
+      thumbnailImageUrl: current.thumbnailImageUrl,
+      courseSessions: dto.courseSessions,
+    } as VideoCourseDto;
+    await this.gumroadService.assertNotRetired(lessonUrls(data));
+    return this.coursesService.updateVideoCourse(id, data);
+  }
+
+  @ApiOperation({ summary: 'What the course still lacks; advice for an admin' })
+  @Get(':id/checklist')
+  async checklist(@Param('id', ParseIntPipe) id: number) {
+    return publishChecklist(await this.coursesService.getForChecklist(id));
   }
 
   @ApiOperation({

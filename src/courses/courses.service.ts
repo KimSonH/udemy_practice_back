@@ -18,6 +18,7 @@ import {
   IsNull,
 } from 'typeorm';
 import { CreateCourseDto } from './dto/create-course.dto';
+import { CourseLandingDto } from './dto/course-landing.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { UdemyQuestionBanksService } from 'src/udemy-question-banks/udemy-question-banks.service';
 import { CourseSetsService } from 'src/course-sets/course-sets.service';
@@ -109,18 +110,41 @@ export function toPublicCourse(course: Course): Course {
   return course;
 }
 
+/** The subcategory to save, or null; it must belong to the category. */
+function checkedSubcategory(category?: string | null, value?: string | null) {
+  const subcategory = value?.trim() || null;
+  if (
+    subcategory &&
+    !COURSE_SUBCATEGORIES[category ?? '']?.includes(subcategory)
+  )
+    throw new BadRequestException(
+      'subcategory does not belong to the category',
+    );
+  return subcategory;
+}
+
+/**
+ * The landing fields sent, cleaned for saving; the ones left out stay as is.
+ * The subcategory is not here: it needs the category (checkedSubcategory).
+ */
+function landingFields(dto: CourseLandingDto): CourseLandingDto {
+  const fields: CourseLandingDto = {};
+  for (const key of ['subtitle', 'language', 'level'] as const) {
+    if (dto[key] !== undefined) fields[key] = dto[key];
+  }
+  for (const key of ['objectives', 'requirements', 'targetAudience'] as const) {
+    if (dto[key] !== undefined)
+      fields[key] = dto[key]?.map((s) => s.trim()).filter(Boolean);
+  }
+  return fields;
+}
+
 /** What PATCH me/courses/:id/details may write; the DTO is not whitelisted. */
 const DETAIL_KEYS = [
   'name',
-  'subtitle',
   'content',
-  'language',
-  'level',
   'categoryName',
   'thumbnailImageUrl',
-  'objectives',
-  'requirements',
-  'targetAudience',
   'type',
   'price',
   'durationMinutes',
@@ -416,6 +440,11 @@ export class CoursesService {
     course.durationMinutes = durationMinutes;
     course.passingPercent = passingPercent;
     course.ownerUserId = ownerUserId ?? null;
+    Object.assign(course, landingFields(createCourse));
+    course.subcategory = checkedSubcategory(
+      categoryName,
+      createCourse.subcategory,
+    );
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -1202,6 +1231,12 @@ export class CoursesService {
     course.thumbnailImageUrl = thumbnailImageUrl;
     if (hasDuration) course.durationMinutes = updateCourse.durationMinutes;
     if (hasPassingPercent) course.passingPercent = updateCourse.passingPercent;
+    Object.assign(course, landingFields(updateCourse));
+    if (updateCourse.subcategory !== undefined)
+      course.subcategory = checkedSubcategory(
+        categoryName,
+        updateCourse.subcategory,
+      );
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -1306,6 +1341,14 @@ export class CoursesService {
     course: Course,
     insertCourse: VideoCourseDto,
   ) {
+    course.categoryName =
+      insertCourse.categoryName ?? course.categoryName ?? '';
+    if (insertCourse.subcategory !== undefined)
+      course.subcategory = checkedSubcategory(
+        course.categoryName,
+        insertCourse.subcategory,
+      );
+    Object.assign(course, landingFields(insertCourse));
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -1324,8 +1367,6 @@ export class CoursesService {
     course.price = price;
     course.status = status;
     course.type = type;
-    // Kept on update: the instructor's manage page sets it separately.
-    course.categoryName ??= '';
     course.content = content;
     course.slug = await this.generateSlug(name, course.id);
     course.thumbnailImageUrl = thumbnailImageUrl;
@@ -1417,12 +1458,23 @@ export class CoursesService {
    * starts with one empty section, as on Udemy, which is also what tells it
    * apart from a practice course everywhere else.
    */
-  async createDraft(dto: CreateDraftCourseDto, ownerUserId: number) {
+  /** `defaults` replaces the instructor's starting values (admin drafts). */
+  async createDraft(
+    dto: CreateDraftCourseDto,
+    ownerUserId?: number,
+    defaults: Partial<CreateCourseDto> = {},
+  ) {
+    // Looked up first, so a wrong id leaves no half-made course behind.
+    const organization = dto.organizationId
+      ? await this.findOrganization(dto.organizationId)
+      : null;
     const base = {
       name: dto.name.trim(),
       content: '',
       price: 0,
       type: 'free',
+      courseSets: 1,
+      ...defaults,
       status: 'inactive',
     };
     if (dto.kind === 'practice') {
@@ -1430,14 +1482,15 @@ export class CoursesService {
         {
           ...base,
           categoryName: dto.categoryName,
-          courseSets: 1,
+          organizationId: organization?.id.toString(),
           creationMode: 'manual',
         } as CreateCourseDto,
         ownerUserId,
       );
     }
     const course = new Course();
-    course.ownerUserId = ownerUserId;
+    course.ownerUserId = ownerUserId ?? null;
+    course.organization = organization;
     course.categoryName = dto.categoryName ?? '';
     return this.batchInsertVideoCourse(course, {
       ...base,
@@ -1445,21 +1498,24 @@ export class CoursesService {
     } as unknown as VideoCourseDto);
   }
 
+  private async findOrganization(id: number) {
+    const organization = await this.dataSource
+      .getRepository(Organization)
+      .findOneBy({ id });
+    if (!organization) throw new BadRequestException('Organization not found');
+    return organization;
+  }
+
   /** Saves only the manage-page fields sent; never status or owner. */
   async updateDetails(id: number, dto: UpdateCourseDetailsDto) {
     const patch: Partial<Course> = {};
+    if (dto.organizationId != null)
+      patch.organization = await this.findOrganization(dto.organizationId);
     for (const key of DETAIL_KEYS) {
       if (dto[key] !== undefined)
         (patch as Record<string, unknown>)[key] = dto[key];
     }
-    for (const key of [
-      'objectives',
-      'requirements',
-      'targetAudience',
-    ] as const) {
-      if (patch[key])
-        patch[key] = patch[key].map((s) => s.trim()).filter(Boolean);
-    }
+    Object.assign(patch, landingFields(dto));
     if (patch.name) {
       patch.name = patch.name.trim();
       patch.slug = await this.generateSlug(patch.name, id);
@@ -1471,12 +1527,7 @@ export class CoursesService {
       const category =
         dto.categoryName ??
         (await this.coursesRepository.findOneBy({ id }))?.categoryName;
-      const sub = dto.subcategory?.trim() || null;
-      if (sub && !COURSE_SUBCATEGORIES[category ?? '']?.includes(sub))
-        throw new BadRequestException(
-          'subcategory does not belong to the category',
-        );
-      patch.subcategory = sub;
+      patch.subcategory = checkedSubcategory(category, dto.subcategory);
     }
     if (Object.keys(patch).length)
       await this.coursesRepository.update(id, patch);

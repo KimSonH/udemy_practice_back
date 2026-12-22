@@ -58,6 +58,7 @@ export function publishChecklist(course: Course): ChecklistItem[] {
     ),
     item('language', 'landing', !!course.language),
     item('level', 'landing', !!course.level),
+    item('organization', 'landing', !!course.organization),
     item('category', 'landing', !!course.categoryName?.trim()),
     item('subcategory', 'landing', !!course.subcategory),
     item('image', 'landing', !!course.thumbnailImageUrl),
